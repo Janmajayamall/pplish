@@ -1253,11 +1253,11 @@ Create `README.md`:
 ## Commands
 
 ```sh
-pplish init [--force]
+pplish init [--config <path>] [--force]
 pplish export [--config <path>] [--force]
 ```
 
-`pplish init` writes `~/.pplish/config.json`. It refuses to overwrite unless `--force` is passed.
+`pplish init` writes `~/.pplish/config.json` by default, or the path provided with `--config`. It refuses to overwrite an existing config unless `--force` is passed.
 
 `pplish export` validates config, discovers configured session files, scans new or changed files for credentials, and copies approved files to `~/.pplish/exports` by default.
 
