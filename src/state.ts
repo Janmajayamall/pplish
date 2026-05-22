@@ -1,5 +1,6 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { ensureDir } from './paths.js';
 import type { StateFile } from './types.js';
 
@@ -24,7 +25,13 @@ export async function loadState(exportDir: string): Promise<StateFile> {
     throw error;
   }
 
-  const parsed: unknown = JSON.parse(text);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new Error('Invalid or unsupported state file');
+  }
+
   if (!isValidStateFile(parsed)) {
     throw new Error('Invalid or unsupported state file');
   }
@@ -34,7 +41,17 @@ export async function loadState(exportDir: string): Promise<StateFile> {
 
 export async function saveState(exportDir: string, state: StateFile): Promise<void> {
   await ensureDir(exportDir);
-  await fs.writeFile(statePathForExportDir(exportDir), `${JSON.stringify(state, null, 2)}\n`, 'utf8');
+
+  const statePath = statePathForExportDir(exportDir);
+  const tempPath = path.join(exportDir, `.state.${process.pid}.${Date.now()}.${randomUUID()}.tmp`);
+
+  try {
+    await fs.writeFile(tempPath, `${JSON.stringify(state, null, 2)}\n`, 'utf8');
+    await fs.rename(tempPath, statePath);
+  } catch (error) {
+    await fs.unlink(tempPath).catch(() => undefined);
+    throw error;
+  }
 }
 
 function isValidStateFile(value: unknown): value is StateFile {
@@ -43,7 +60,32 @@ function isValidStateFile(value: unknown): value is StateFile {
   }
 
   const candidate = value as { version?: unknown; files?: unknown };
-  return candidate.version === 1 && isPlainObject(candidate.files);
+  if (candidate.version !== 1 || !isPlainObject(candidate.files)) {
+    return false;
+  }
+
+  return Object.values(candidate.files).every(isValidStateFileEntry);
+}
+
+function isValidStateFileEntry(value: unknown): boolean {
+  if (!isPlainObject(value)) {
+    return false;
+  }
+
+  const entry = value as Record<string, unknown>;
+  return (
+    typeof entry.harness === 'string' &&
+    typeof entry.allowedRoot === 'string' &&
+    typeof entry.sourceHash === 'string' &&
+    typeof entry.exportedPath === 'string' &&
+    isValidFileStatus(entry.status) &&
+    typeof entry.lastScannedAt === 'string' &&
+    typeof entry.scanner === 'string'
+  );
+}
+
+function isValidFileStatus(value: unknown): boolean {
+  return value === 'approved' || value === 'skipped' || value === 'pruned';
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
