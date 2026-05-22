@@ -16,6 +16,10 @@ export function defaultTruffleHogRunner(timeoutMs: number): TruffleHogRunner {
       const stdoutChunks: Buffer[] = [];
       const stderrChunks: Buffer[] = [];
       let settled = false;
+      let timedOut = false;
+      let killTimer: NodeJS.Timeout | undefined;
+
+      const timeoutError = () => new Error(`trufflehog scanner timed out after ${timeoutMs}ms`);
 
       const finish = (callback: () => void) => {
         if (settled) {
@@ -23,31 +27,42 @@ export function defaultTruffleHogRunner(timeoutMs: number): TruffleHogRunner {
         }
         settled = true;
         clearTimeout(timer);
+        if (killTimer) {
+          clearTimeout(killTimer);
+        }
         callback();
       };
 
       const timer = setTimeout(() => {
-        finish(() => {
-          child.kill();
-          reject(new Error(`trufflehog timed out after ${timeoutMs}ms`));
-        });
+        timedOut = true;
+        child.kill('SIGTERM');
+        killTimer = setTimeout(() => {
+          if (!settled) {
+            child.kill('SIGKILL');
+          }
+        }, Math.min(1000, Math.max(50, timeoutMs)));
       }, timeoutMs);
 
       child.stdout.on('data', (chunk: Buffer) => stdoutChunks.push(chunk));
       child.stderr.on('data', (chunk: Buffer) => stderrChunks.push(chunk));
 
       child.on('error', (error) => {
-        finish(() => reject(error));
+        finish(() => reject(timedOut ? timeoutError() : error));
       });
 
       child.on('close', (code) => {
-        finish(() =>
+        finish(() => {
+          if (timedOut) {
+            reject(timeoutError());
+            return;
+          }
+
           resolve({
             code,
             stdout: Buffer.concat(stdoutChunks).toString('utf8'),
             stderr: Buffer.concat(stderrChunks).toString('utf8')
-          })
-        );
+          });
+        });
       });
     });
 }
@@ -70,13 +85,13 @@ export function createTruffleHogScanner(runner: TruffleHogRunner): Scanner {
           status: 'scanner_error',
           scanner: 'trufflehog',
           exitCode: result.code ?? undefined,
-          message: result.stderr.trim() || `trufflehog exited with code ${result.code}`
+          message: scannerErrorMessage(result.code)
         };
-      } catch (error) {
+      } catch {
         return {
           status: 'scanner_error',
           scanner: 'trufflehog',
-          message: error instanceof Error ? error.message : String(error)
+          message: scannerErrorMessage()
         };
       }
     }
@@ -99,4 +114,10 @@ function hasFinding(stdout: string): boolean {
         return false;
       }
     });
+}
+
+function scannerErrorMessage(exitCode?: number | null): string {
+  return typeof exitCode === 'number'
+    ? `trufflehog scanner failed with exit code ${exitCode}`
+    : 'trufflehog scanner failed';
 }
