@@ -7,7 +7,7 @@ import { ensureDir, expandHome, isExpandableAbsolute, normalizeAbsolute } from '
 const nonEmptyString = z.string().min(1);
 
 const harnessSchema = z.object({
-  allowedList: z.array(nonEmptyString).min(1),
+  allowedList: z.array(nonEmptyString),
   patterns: z.array(nonEmptyString).min(1).optional(),
   additionalPatterns: z.array(nonEmptyString).optional()
 });

@@ -108,19 +108,14 @@ describe('paths and config', () => {
     });
   });
 
-  it('rejects empty allowed lists', async () => {
+  it('allows empty allowed lists as harness opt-outs', async () => {
     const dir = makeTempDir();
     const configPath = join(dir, 'config.json');
     writeFileSync(configPath, JSON.stringify({ harnesses: { pi: { allowedList: [] } } }));
 
-    await expect(loadConfig(configPath)).rejects.toMatchObject({
-      issues: [
-        expect.objectContaining({
-          code: 'too_small',
-          path: ['harnesses', 'pi', 'allowedList']
-        })
-      ]
-    });
+    const config = await loadConfig(configPath);
+
+    expect(config.harnesses.pi.allowedList).toEqual([]);
   });
 
   it('rejects relative export dirs', async () => {

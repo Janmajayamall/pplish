@@ -58,6 +58,15 @@ describe('discovery and hashing', () => {
     ]);
   });
 
+  it('discovers no files for harnesses with empty allowed lists', async () => {
+    const root = makeTempDir();
+    writeFileSync(join(root, 'session.jsonl'), '{}\n');
+
+    const files = await discoverFiles({ pi: { allowedList: [] } });
+
+    expect(files).toEqual([]);
+  });
+
   it('sorts discovered files by stable codepoint order', async () => {
     const root = makeTempDir();
     writeFileSync(join(root, 'a.jsonl'), '{}\n');
