@@ -79,6 +79,25 @@ describe('cli', () => {
     expect(log).toHaveBeenCalledWith(expect.stringContaining('discovered=1 scanned=1 copied=1 skipped=0'));
   });
 
+  it('export accepts --html and --no-html override flags', async () => {
+    const sourceRoot = makeTempDir();
+    const exportDir = join(makeTempDir(), 'exports');
+    const configPath = join(makeTempDir(), 'config.json');
+    writeFileSync(join(sourceRoot, 'session.jsonl'), '{"type":"session","id":"s1"}\n', 'utf8');
+    writeFileSync(
+      configPath,
+      JSON.stringify({ exportDir, harnesses: { pi: { allowedList: [sourceRoot], patterns: ['**/*.jsonl'] } } }),
+      'utf8'
+    );
+    const scanFile = vi.fn<Scanner['scanFile']>().mockResolvedValue({ status: 'clean', scanner: 'test-scanner' });
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+
+    await createCli({ scannerFactory: () => ({ scanFile }) }).parseAsync(['node', 'pplish', 'export', '--config', configPath, '--html']);
+    await createCli({ scannerFactory: () => ({ scanFile }) }).parseAsync(['node', 'pplish', 'export', '--config', configPath, '--no-html']);
+
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('discovered=1'));
+  });
+
   it('does not render progress when stdout is not a TTY', async () => {
     setStdoutIsTTY(false);
     const sourceRoot = makeTempDir();

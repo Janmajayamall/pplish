@@ -16,6 +16,7 @@ export interface ProgressReporter {
 export interface ExportOptions {
   force: boolean;
   progress?: ProgressReporter;
+  htmlEnabled?: boolean;
 }
 
 export interface ExportResult {
@@ -24,6 +25,9 @@ export interface ExportResult {
   copied: number;
   skipped: number;
   logPath?: string;
+  htmlGenerated?: number;
+  htmlSkipped?: number;
+  htmlIndexPath?: string;
 }
 
 export async function exportSessions(

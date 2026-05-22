@@ -14,6 +14,7 @@ export interface CliDeps {
 interface ConfigOptions {
   config: string;
   force: boolean;
+  html?: boolean;
 }
 
 function createTTYProgressReporter(): ProgressReporter | undefined {
@@ -65,15 +66,24 @@ export function createCli(deps: CliDeps = {}): Command {
     .description('export approved session files')
     .option('--config <path>', 'config file path', defaultConfigPath())
     .option('--force', 'rescan and recopy approved files', false)
+    .option('--html', 'generate HTML session exports for this run')
+    .option('--no-html', 'disable HTML session exports for this run')
     .action(async (options: ConfigOptions) => {
       const config = await loadConfig(options.config);
       const scanner = deps.scannerFactory
         ? deps.scannerFactory(config)
         : createTruffleHogScanner(defaultTruffleHogRunner(config.scanner.timeoutMs));
-      const result = await exportSessions(config, scanner, { force: options.force, progress: createTTYProgressReporter() });
+      const result = await exportSessions(config, scanner, {
+        force: options.force,
+        progress: createTTYProgressReporter(),
+        htmlEnabled: options.html
+      });
       const logSuffix = result.logPath ? ` skipLog=${result.logPath}` : '';
+      const htmlSuffix = result.htmlIndexPath
+        ? ` htmlGenerated=${result.htmlGenerated ?? 0} htmlSkipped=${result.htmlSkipped ?? 0} htmlIndex=${result.htmlIndexPath}`
+        : '';
       console.log(
-        `discovered=${result.discovered} scanned=${result.scanned} copied=${result.copied} skipped=${result.skipped}${logSuffix}`
+        `discovered=${result.discovered} scanned=${result.scanned} copied=${result.copied} skipped=${result.skipped}${htmlSuffix}${logSuffix}`
       );
     });
 
