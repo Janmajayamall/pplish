@@ -1,7 +1,7 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { exportSessions } from '../src/exporter.js';
 import { loadState } from '../src/state.js';
@@ -88,7 +88,10 @@ describe('exportSessions', () => {
     expect(result.logPath).toBeDefined();
     expect(existsSync(join(exportDir, 'pi', 'secret.jsonl'))).toBe(false);
     const log = JSON.parse(readFileSync(result.logPath!, 'utf8'));
-    expect(log.entries[0]).toMatchObject({ sourcePath, reason: 'credential_detected', scanner: 'test-scanner' });
+    expect(log.entries[0]).toMatchObject({ sourcePath, reason: 'credential_detected' });
+    expect(log.entries[0]).not.toHaveProperty('scanner');
+    expect(log.entries[0]).not.toHaveProperty('exitCode');
+    expect(log.entries[0]).not.toHaveProperty('message');
     const state = await loadState(exportDir);
     expect(Object.values(state.files)[0]).toMatchObject({ status: 'skipped' });
   });
@@ -122,7 +125,8 @@ describe('exportSessions', () => {
     expect(result.logPath).toBeDefined();
     expect(existsSync(join(exportDir, 'pi', 'session.jsonl'))).toBe(true);
     const log = JSON.parse(readFileSync(result.logPath!, 'utf8'));
-    expect(log.entries[0]).toMatchObject({ reason: 'scanner_error', exitCode: 2, message: 'boom' });
+    expect(log.entries[0]).toMatchObject({ reason: 'scanner_error' });
+    expect(log.entries[0]).not.toHaveProperty('message');
   });
 
   it('skips flatten-layout target collisions instead of overwriting', async () => {
@@ -160,6 +164,86 @@ describe('exportSessions', () => {
 
     expect(result).toMatchObject({ discovered: 1, scanned: 1, copied: 0, skipped: 1 });
     expect(readFileSync(join(exportDir, 'pi', 'session.jsonl'), 'utf8')).toBe('clean\n');
+  });
+
+
+
+  it('rejects harness names that would traverse outside the export directory', async () => {
+    const sourceRoot = makeTempDir();
+    const exportDir = makeTempDir();
+    await writeSession(sourceRoot, 'session.jsonl', 'clean\n');
+    const outsidePath = join(dirname(exportDir), 'session.jsonl');
+    rmSync(outsidePath, { force: true });
+
+    const result = await exportSessions(
+      config(sourceRoot, exportDir, {
+        harnesses: { '..': { allowedList: [sourceRoot], patterns: ['**/*.jsonl'] } }
+      }),
+      scanner([{ status: 'clean', scanner: 'test-scanner' }]),
+      { force: false }
+    );
+
+    expect(result).toMatchObject({ discovered: 1, scanned: 0, copied: 0, skipped: 1 });
+    expect(existsSync(outsidePath)).toBe(false);
+    expect(result.logPath).toBeDefined();
+    const log = JSON.parse(readFileSync(result.logPath!, 'utf8'));
+    expect(log.entries[0]).toMatchObject({ reason: 'invalid_discovered_file_state' });
+  });
+
+  it('does not overwrite a pre-existing unmanaged export target', async () => {
+    const sourceRoot = makeTempDir();
+    const exportDir = makeTempDir();
+    await writeSession(sourceRoot, 'session.jsonl', 'new\n');
+    const targetPath = join(exportDir, 'pi', 'session.jsonl');
+    await mkdir(dirname(targetPath), { recursive: true });
+    writeFileSync(targetPath, 'existing\n', 'utf8');
+    const testScanner = scanner([{ status: 'clean', scanner: 'test-scanner' }]);
+
+    const result = await exportSessions(config(sourceRoot, exportDir), testScanner, { force: false });
+
+    expect(result).toMatchObject({ discovered: 1, scanned: 0, copied: 0, skipped: 1 });
+    expect(readFileSync(targetPath, 'utf8')).toBe('existing\n');
+    expect(testScanner.calls).toHaveLength(0);
+    expect(result.logPath).toBeDefined();
+    const log = JSON.parse(readFileSync(result.logPath!, 'utf8'));
+    expect(log.entries[0]).toMatchObject({ reason: 'export_path_collision' });
+  });
+
+  it('omits scanner details and raw scanner messages from minimal skip logs', async () => {
+    const sourceRoot = makeTempDir();
+    const exportDir = makeTempDir();
+    await writeSession(sourceRoot, 'secret.jsonl', 'secret\n');
+    const testScanner = scanner([
+      { status: 'credential_detected', scanner: 'test-scanner', exitCode: 1, message: 'TOKEN=super-secret' }
+    ]);
+
+    const result = await exportSessions(config(sourceRoot, exportDir), testScanner, { force: false });
+
+    expect(result.logPath).toBeDefined();
+    const log = JSON.parse(readFileSync(result.logPath!, 'utf8'));
+    expect(log.entries[0]).toMatchObject({ reason: 'credential_detected' });
+    expect(log.entries[0]).not.toHaveProperty('scanner');
+    expect(log.entries[0]).not.toHaveProperty('exitCode');
+    expect(log.entries[0]).not.toHaveProperty('message');
+  });
+
+  it('removes the previous export for the same source on scan failure when configured', async () => {
+    const sourceRoot = makeTempDir();
+    const exportDir = makeTempDir();
+    await writeSession(sourceRoot, 'session.jsonl', 'clean\n');
+    await exportSessions(config(sourceRoot, exportDir), scanner([{ status: 'clean', scanner: 'test-scanner' }]), { force: false });
+    await writeSession(sourceRoot, 'session.jsonl', 'secret\n');
+
+    const result = await exportSessions(
+      config(sourceRoot, exportDir, {
+        export: { keepPreviousOnScanFailure: false } as PplishConfig['export']
+      }),
+      scanner([{ status: 'credential_detected', scanner: 'test-scanner' }]),
+      { force: false }
+    );
+
+    expect(result).toMatchObject({ discovered: 1, scanned: 1, copied: 0, skipped: 1 });
+    expect(existsSync(join(exportDir, 'pi', 'session.jsonl'))).toBe(false);
   });
 
   it('prunes stale approved exports when configured', async () => {

@@ -1,11 +1,11 @@
-import { promises as fs } from 'node:fs';
+import { constants, promises as fs } from 'node:fs';
 import path from 'node:path';
 import { discoverFiles } from './discovery.js';
 import { sha256File } from './hash.js';
 import { appendSkipLog } from './logging.js';
 import { ensureDir } from './paths.js';
 import { loadState, saveState } from './state.js';
-import type { DiscoveredFile, PplishConfig, Scanner, SkipLogEntry, StateFileEntry } from './types.js';
+import type { DiscoveredFile, PplishConfig, ScanResult, Scanner, SkipLogEntry, StateFileEntry } from './types.js';
 
 export interface ExportOptions {
   force: boolean;
@@ -37,26 +37,43 @@ export async function exportSessions(
   for (const file of discovered) {
     const targetRelativePath = targetRelativePathFor(config, file);
     const targetKey = targetRelativePath.split(path.sep).join('/');
+    let targetPath: string;
+
+    try {
+      targetPath = resolveInsideExportDir(config.exportDir, targetKey);
+    } catch {
+      result.skipped += 1;
+      skipEntries.push(skipEntry(file, 'invalid_discovered_file_state', now()));
+      state.files[file.sourcePath] = stateEntry(file, '', '', 'skipped', now(), 'exporter');
+      continue;
+    }
 
     if (usedTargets.has(targetKey)) {
       result.skipped += 1;
-      skipEntries.push(skipEntry(file, 'export_path_collision', now(), { message: `export target already used: ${targetKey}` }));
+      skipEntries.push(skipEntry(file, 'export_path_collision', now()));
       state.files[file.sourcePath] = stateEntry(file, '', targetKey, 'skipped', now(), 'exporter');
       continue;
     }
     usedTargets.add(targetKey);
+
+    const previous = state.files[file.sourcePath];
+    if (await hasUnsafeTargetCollision(targetPath, targetKey, file.sourcePath, state.files)) {
+      result.skipped += 1;
+      skipEntries.push(skipEntry(file, 'export_path_collision', now()));
+      state.files[file.sourcePath] = stateEntry(file, '', targetKey, 'skipped', now(), 'exporter');
+      continue;
+    }
 
     let sourceHash: string;
     try {
       sourceHash = await sha256File(file.sourcePath);
     } catch (error) {
       result.skipped += 1;
-      skipEntries.push(skipEntry(file, 'unreadable_source', now(), { message: errorMessage(error) }));
+      skipEntries.push(skipEntry(file, 'unreadable_source', now()));
       state.files[file.sourcePath] = stateEntry(file, '', targetKey, 'skipped', now(), 'exporter');
       continue;
     }
 
-    const previous = state.files[file.sourcePath];
     const unchangedApproved =
       !options.force && previous?.status === 'approved' && previous.sourceHash === sourceHash;
 
@@ -70,34 +87,28 @@ export async function exportSessions(
 
     if (scan.status === 'credential_detected') {
       result.skipped += 1;
-      skipEntries.push(
-        skipEntry(file, 'credential_detected', now(), {
-          scanner: scan.scanner,
-          exitCode: scan.exitCode,
-          message: scan.message
-        })
-      );
+      skipEntries.push(skipEntry(file, 'credential_detected', now(), logDetailsFor(config, scan)));
+      if (!config.export.keepPreviousOnScanFailure) {
+        await removePreviousExport(config.exportDir, previous);
+      }
       state.files[file.sourcePath] = stateEntry(file, sourceHash, targetKey, 'skipped', now(), scan.scanner);
       continue;
     }
 
     if (scan.status === 'scanner_error') {
-      skipEntries.push(
-        skipEntry(file, 'scanner_error', now(), {
-          scanner: scan.scanner,
-          exitCode: scan.exitCode,
-          message: scan.message
-        })
-      );
+      skipEntries.push(skipEntry(file, 'scanner_error', now(), logDetailsFor(config, scan)));
 
       if (!config.scanner.failOpen) {
         result.skipped += 1;
+        if (!config.export.keepPreviousOnScanFailure) {
+          await removePreviousExport(config.exportDir, previous);
+        }
         state.files[file.sourcePath] = stateEntry(file, sourceHash, targetKey, 'skipped', now(), scan.scanner);
         continue;
       }
     }
 
-    await copyFile(file.sourcePath, path.join(config.exportDir, targetRelativePath));
+    await copyFile(file.sourcePath, targetPath, previous?.status === 'approved' && previous.exportedPath === targetKey ? false : true);
     result.copied += 1;
     state.files[file.sourcePath] = stateEntry(file, sourceHash, targetKey, 'approved', now(), scan.scanner);
   }
@@ -108,7 +119,18 @@ export async function exportSessions(
         continue;
       }
 
-      await fs.rm(path.join(config.exportDir, entry.exportedPath), { force: true });
+      const pruneTarget = safeResolveInsideExportDir(config.exportDir, entry.exportedPath);
+      if (!pruneTarget) {
+        skipEntries.push({
+          timestamp: now(),
+          harness: entry.harness,
+          sourcePath,
+          reason: 'invalid_discovered_file_state'
+        });
+        continue;
+      }
+
+      await fs.rm(pruneTarget, { force: true });
       state.files[sourcePath] = { ...entry, status: 'pruned', lastScannedAt: now() };
     }
   }
@@ -121,13 +143,94 @@ export async function exportSessions(
 
 function targetRelativePathFor(config: PplishConfig, file: DiscoveredFile): string {
   const leaf = config.export.layout === 'flatten' ? path.basename(file.relativePath) : file.relativePath;
-  return path.join(file.harness, leaf);
+  return path.posix.join(file.harness, leaf.split(path.sep).join('/'));
 }
 
-async function copyFile(sourcePath: string, targetPath: string): Promise<void> {
+async function copyFile(sourcePath: string, targetPath: string, exclusive: boolean): Promise<void> {
   await ensureDir(path.dirname(targetPath));
-  await fs.copyFile(sourcePath, targetPath);
+  await fs.copyFile(sourcePath, targetPath, exclusive ? constants.COPYFILE_EXCL : 0);
 }
+
+function isSafeHarnessName(harness: string): boolean {
+  return /^[A-Za-z0-9._-]+$/.test(harness) && harness !== '.' && harness !== '..';
+}
+
+function resolveInsideExportDir(exportDir: string, relativePath: string): string {
+  if (path.isAbsolute(relativePath)) {
+    throw new Error('Export target must be relative');
+  }
+
+  const [harness] = relativePath.split('/');
+  if (!harness || !isSafeHarnessName(harness)) {
+    throw new Error('Unsafe harness name');
+  }
+
+  const resolvedExportDir = path.resolve(exportDir);
+  const resolvedTarget = path.resolve(resolvedExportDir, relativePath);
+  const relativeToExportDir = path.relative(resolvedExportDir, resolvedTarget);
+
+  if (relativeToExportDir === '' || relativeToExportDir.startsWith('..') || path.isAbsolute(relativeToExportDir)) {
+    throw new Error('Export target escapes exportDir');
+  }
+
+  return resolvedTarget;
+}
+
+function safeResolveInsideExportDir(exportDir: string, relativePath: string): string | undefined {
+  try {
+    return resolveInsideExportDir(exportDir, relativePath);
+  } catch {
+    return undefined;
+  }
+}
+
+async function hasUnsafeTargetCollision(
+  targetPath: string,
+  targetKey: string,
+  sourcePath: string,
+  stateFiles: Record<string, StateFileEntry>
+): Promise<boolean> {
+  try {
+    await fs.access(targetPath);
+  } catch (error) {
+    if (isNodeError(error) && error.code === 'ENOENT') {
+      return false;
+    }
+    throw error;
+  }
+
+  const owner = Object.entries(stateFiles).find(([, entry]) => entry.exportedPath === targetKey);
+  if (!owner || owner[0] !== sourcePath) {
+    return true;
+  }
+
+  return owner[1].status !== 'approved';
+}
+
+async function removePreviousExport(exportDir: string, previous: StateFileEntry | undefined): Promise<void> {
+  if (!previous || previous.status !== 'approved') {
+    return;
+  }
+
+  const previousTarget = safeResolveInsideExportDir(exportDir, previous.exportedPath);
+  if (!previousTarget) {
+    return;
+  }
+
+  await fs.rm(previousTarget, { force: true });
+}
+
+function logDetailsFor(
+  config: PplishConfig,
+  scan: ScanResult
+): Partial<Pick<SkipLogEntry, 'scanner' | 'exitCode' | 'message'>> {
+  if (config.export.logVerbosity !== 'detailed') {
+    return {};
+  }
+
+  return withoutUndefined({ scanner: scan.scanner, exitCode: scan.exitCode });
+}
+
 
 function stateEntry(
   file: DiscoveredFile,
@@ -167,6 +270,6 @@ function withoutUndefined<T extends Record<string, unknown>>(value: T): Partial<
   return Object.fromEntries(Object.entries(value).filter(([, entry]) => entry !== undefined)) as Partial<T>;
 }
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+function isNodeError(error: unknown): error is NodeJS.ErrnoException {
+  return error instanceof Error && 'code' in error;
 }
