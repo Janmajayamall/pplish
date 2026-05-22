@@ -1,9 +1,9 @@
-import { mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { existsSync, mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import path, { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { loadConfig, starterConfigJson, writeStarterConfig } from '../src/config.js';
-import { expandHome } from '../src/paths.js';
+import { defaultConfigPath, loadConfig, starterConfigJson, writeStarterConfig } from '../src/config.js';
+import { ensureDir, expandHome, isExpandableAbsolute, normalizeAbsolute } from '../src/paths.js';
 
 const tempDirs: string[] = [];
 
@@ -22,6 +22,33 @@ afterEach(() => {
 describe('paths and config', () => {
   it('expands home paths', () => {
     expect(expandHome('~/.pplish/config.json')).toContain('.pplish/config.json');
+  });
+
+  it('normalizes expandable paths to absolute paths', () => {
+    expect(normalizeAbsolute('~/.pplish/config.json')).toBe(join(homedir(), '.pplish', 'config.json'));
+    expect(normalizeAbsolute('/tmp/../tmp/pplish-config.json')).toBe('/tmp/pplish-config.json');
+    expect(path.isAbsolute(normalizeAbsolute('relative/config.json'))).toBe(true);
+  });
+
+  it('detects absolute and home-expandable paths', () => {
+    expect(isExpandableAbsolute('~')).toBe(true);
+    expect(isExpandableAbsolute('~/sessions')).toBe(true);
+    expect(isExpandableAbsolute('/var/tmp/sessions')).toBe(true);
+    expect(isExpandableAbsolute('relative/sessions')).toBe(false);
+    expect(isExpandableAbsolute('../sessions')).toBe(false);
+  });
+
+  it('ensures nested directories exist', async () => {
+    const dir = makeTempDir();
+    const nestedDir = join(dir, 'nested', 'export');
+
+    await ensureDir(nestedDir);
+
+    expect(existsSync(nestedDir)).toBe(true);
+  });
+
+  it('returns the default config path under the home directory', () => {
+    expect(defaultConfigPath()).toBe(join(homedir(), '.pplish', 'config.json'));
   });
 
   it('loads defaults and validates minimal config', async () => {
@@ -49,6 +76,71 @@ describe('paths and config', () => {
     writeFileSync(configPath, JSON.stringify({ harnesses: { pi: { allowedList: ['relative/path'] } } }));
 
     await expect(loadConfig(configPath)).rejects.toThrow('allowedList entries must be absolute or start with ~');
+  });
+
+  it('rejects empty harnesses', async () => {
+    const dir = makeTempDir();
+    const configPath = join(dir, 'config.json');
+    writeFileSync(configPath, JSON.stringify({ harnesses: {} }));
+
+    await expect(loadConfig(configPath)).rejects.toMatchObject({
+      issues: [
+        expect.objectContaining({
+          message: 'at least one harness is required',
+          path: ['harnesses']
+        })
+      ]
+    });
+  });
+
+  it('rejects empty allowed lists', async () => {
+    const dir = makeTempDir();
+    const configPath = join(dir, 'config.json');
+    writeFileSync(configPath, JSON.stringify({ harnesses: { pi: { allowedList: [] } } }));
+
+    await expect(loadConfig(configPath)).rejects.toMatchObject({
+      issues: [
+        expect.objectContaining({
+          code: 'too_small',
+          path: ['harnesses', 'pi', 'allowedList']
+        })
+      ]
+    });
+  });
+
+  it('rejects empty patterns when provided', async () => {
+    const dir = makeTempDir();
+    const configPath = join(dir, 'config.json');
+    writeFileSync(configPath, JSON.stringify({ harnesses: { pi: { allowedList: [dir], patterns: [] } } }));
+
+    await expect(loadConfig(configPath)).rejects.toMatchObject({
+      issues: [
+        expect.objectContaining({
+          code: 'too_small',
+          path: ['harnesses', 'pi', 'patterns']
+        })
+      ]
+    });
+  });
+
+  it('starter config contains required harness structure and trailing newline', () => {
+    const configJson = starterConfigJson();
+    const parsed = JSON.parse(configJson);
+
+    expect(configJson.endsWith('\n')).toBe(true);
+    expect(parsed.harnesses.pi).toEqual({
+      allowedList: ['~/.pi/agent/sessions'],
+      additionalPatterns: []
+    });
+    expect(parsed.harnesses.claude).toEqual({
+      allowedList: ['~/.claude/projects'],
+      additionalPatterns: []
+    });
+    expect(parsed.harnesses.customHarness).toEqual({
+      allowedList: ['/absolute/path/to/sessions'],
+      patterns: ['**/*.json', '**/*.jsonl'],
+      additionalPatterns: []
+    });
   });
 
   it('writes starter config and refuses overwrite unless forced', async () => {
