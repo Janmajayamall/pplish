@@ -3,7 +3,7 @@ import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { Command } from 'commander';
 import { defaultConfigPath, loadConfig, writeStarterConfig } from './config.js';
-import { exportSessions } from './exporter.js';
+import { exportSessions, type ProgressReporter } from './exporter.js';
 import { createTruffleHogScanner, defaultTruffleHogRunner } from './scanner.js';
 import type { PplishConfig, Scanner } from './types.js';
 
@@ -14,6 +14,36 @@ export interface CliDeps {
 interface ConfigOptions {
   config: string;
   force: boolean;
+}
+
+function createTTYProgressReporter(): ProgressReporter | undefined {
+  if (!process.stdout.isTTY) {
+    return undefined;
+  }
+
+  const barWidth = 20;
+  const render = (completed: number, total: number) => {
+    if (total === 0) {
+      process.stdout.write('\rExporting [--------------------] 0/0');
+      return;
+    }
+
+    const filled = Math.floor((completed / total) * barWidth);
+    const empty = barWidth - filled;
+    process.stdout.write(`\rExporting [${'#'.repeat(filled)}${'-'.repeat(empty)}] ${completed}/${total}`);
+  };
+
+  return {
+    start(total) {
+      render(0, total);
+    },
+    advance(completed, total) {
+      render(completed, total);
+    },
+    finish() {
+      process.stdout.write('\n');
+    }
+  };
 }
 
 export function createCli(deps: CliDeps = {}): Command {
@@ -40,7 +70,7 @@ export function createCli(deps: CliDeps = {}): Command {
       const scanner = deps.scannerFactory
         ? deps.scannerFactory(config)
         : createTruffleHogScanner(defaultTruffleHogRunner(config.scanner.timeoutMs));
-      const result = await exportSessions(config, scanner, { force: options.force });
+      const result = await exportSessions(config, scanner, { force: options.force, progress: createTTYProgressReporter() });
       const logSuffix = result.logPath ? ` skipLog=${result.logPath}` : '';
       console.log(
         `discovered=${result.discovered} scanned=${result.scanned} copied=${result.copied} skipped=${result.skipped}${logSuffix}`

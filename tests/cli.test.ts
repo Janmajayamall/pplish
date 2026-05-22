@@ -2,11 +2,13 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { WriteStream } from 'node:tty';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createCli } from '../src/index.js';
 import type { PplishConfig, Scanner } from '../src/types.js';
 
 const tempDirs: string[] = [];
+const originalStdoutIsTTYDescriptor = Object.getOwnPropertyDescriptor(process.stdout, 'isTTY');
 
 function makeTempDir(): string {
   const dir = mkdtempSync(join(tmpdir(), 'pplish-cli-'));
@@ -16,10 +18,23 @@ function makeTempDir(): string {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  if (originalStdoutIsTTYDescriptor) {
+    Object.defineProperty(process.stdout, 'isTTY', originalStdoutIsTTYDescriptor);
+  } else {
+    Reflect.deleteProperty(process.stdout, 'isTTY');
+  }
   for (const dir of tempDirs.splice(0)) {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+function setStdoutIsTTY(value: boolean): void {
+  Object.defineProperty(process.stdout, 'isTTY', { configurable: true, value });
+}
+
+function spyOnStdoutWrite() {
+  return vi.spyOn(process.stdout as WriteStream, 'write').mockImplementation(() => true);
+}
 
 describe('cli', () => {
   it('init writes starter config to the provided path', async () => {
@@ -61,6 +76,49 @@ describe('cli', () => {
     expect(scannerFactory).toHaveBeenCalledOnce();
     expect(scanFile).toHaveBeenCalledWith(join(sourceRoot, 'session.jsonl'));
     expect(existsSync(join(exportDir, 'pi', 'session.jsonl'))).toBe(true);
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('discovered=1 scanned=1 copied=1 skipped=0'));
+  });
+
+  it('does not render progress when stdout is not a TTY', async () => {
+    setStdoutIsTTY(false);
+    const sourceRoot = makeTempDir();
+    const exportDir = join(makeTempDir(), 'exports');
+    const configPath = join(makeTempDir(), 'config.json');
+    writeFileSync(join(sourceRoot, 'session.jsonl'), '{"ok":true}\n', 'utf8');
+    writeFileSync(
+      configPath,
+      JSON.stringify({ exportDir, harnesses: { pi: { allowedList: [sourceRoot], patterns: ['**/*.jsonl'] } } }),
+      'utf8'
+    );
+    const scanFile = vi.fn<Scanner['scanFile']>().mockResolvedValue({ status: 'clean', scanner: 'test-scanner' });
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const stdoutWrite = spyOnStdoutWrite();
+
+    await createCli({ scannerFactory: () => ({ scanFile }) }).parseAsync(['node', 'pplish', 'export', '--config', configPath]);
+
+    expect(stdoutWrite).not.toHaveBeenCalled();
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('discovered=1 scanned=1 copied=1 skipped=0'));
+  });
+
+  it('renders progress when stdout is a TTY', async () => {
+    setStdoutIsTTY(true);
+    const sourceRoot = makeTempDir();
+    const exportDir = join(makeTempDir(), 'exports');
+    const configPath = join(makeTempDir(), 'config.json');
+    writeFileSync(join(sourceRoot, 'session.jsonl'), '{"ok":true}\n', 'utf8');
+    writeFileSync(
+      configPath,
+      JSON.stringify({ exportDir, harnesses: { pi: { allowedList: [sourceRoot], patterns: ['**/*.jsonl'] } } }),
+      'utf8'
+    );
+    const scanFile = vi.fn<Scanner['scanFile']>().mockResolvedValue({ status: 'clean', scanner: 'test-scanner' });
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const stdoutWrite = spyOnStdoutWrite();
+
+    await createCli({ scannerFactory: () => ({ scanFile }) }).parseAsync(['node', 'pplish', 'export', '--config', configPath]);
+
+    expect(stdoutWrite).toHaveBeenCalledWith(expect.stringContaining('Exporting ['));
+    expect(stdoutWrite).toHaveBeenCalledWith('\n');
     expect(log).toHaveBeenCalledWith(expect.stringContaining('discovered=1 scanned=1 copied=1 skipped=0'));
   });
 });
