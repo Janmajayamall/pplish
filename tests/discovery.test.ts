@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { discoverFiles } from '../src/discovery.js';
 import { effectivePatterns } from '../src/harnesses.js';
@@ -56,6 +56,39 @@ describe('discovery and hashing', () => {
       { harness: 'pi', allowedRoot: root, sourcePath: join(root, 'nested', 'session.jsonl'), relativePath: 'nested/session.jsonl' },
       { harness: 'pi', allowedRoot: root, sourcePath: join(root, 'session.jsonl'), relativePath: 'session.jsonl' }
     ]);
+  });
+
+  it('sorts discovered files by stable codepoint order', async () => {
+    const root = makeTempDir();
+    writeFileSync(join(root, 'a.jsonl'), '{}\n');
+    writeFileSync(join(root, 'B.jsonl'), '{}\n');
+
+    const files = await discoverFiles({ pi: { allowedList: [root] } });
+
+    expect(files.map((file) => file.relativePath)).toEqual(['B.jsonl', 'a.jsonl']);
+  });
+
+  it('does not let parent-directory traversal patterns discover files outside an allowed root', async () => {
+    const parent = makeTempDir();
+    const root = join(parent, 'allowed');
+    const outside = join(parent, 'outside');
+    mkdirSync(root, { recursive: true });
+    mkdirSync(outside, { recursive: true });
+    writeFileSync(join(outside, 'session.jsonl'), '{}\n');
+
+    const files = await discoverFiles({ pi: { allowedList: [root], patterns: ['../outside/*.jsonl'] } });
+
+    expect(files).toEqual([]);
+  });
+
+  it('does not let absolute patterns discover files outside an allowed root', async () => {
+    const root = makeTempDir();
+    const outside = makeTempDir();
+    writeFileSync(join(outside, 'session.jsonl'), '{}\n');
+
+    const files = await discoverFiles({ pi: { allowedList: [root], patterns: [resolve(outside, '*.jsonl')] } });
+
+    expect(files).toEqual([]);
   });
 
   it('returns the known SHA-256 for the string abc', async () => {

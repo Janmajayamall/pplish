@@ -11,6 +11,23 @@ function isSafePattern(pattern: string): boolean {
   return !pattern.split(/[\\/]+/).includes('..');
 }
 
+function compareCodepoints(left: string, right: string): number {
+  const leftCodepoints = Array.from(left);
+  const rightCodepoints = Array.from(right);
+  const length = Math.min(leftCodepoints.length, rightCodepoints.length);
+
+  for (let index = 0; index < length; index += 1) {
+    const leftCodepoint = leftCodepoints[index].codePointAt(0)!;
+    const rightCodepoint = rightCodepoints[index].codePointAt(0)!;
+
+    if (leftCodepoint !== rightCodepoint) {
+      return leftCodepoint - rightCodepoint;
+    }
+  }
+
+  return leftCodepoints.length - rightCodepoints.length;
+}
+
 export async function discoverFiles(harnesses: Record<string, HarnessConfig>): Promise<DiscoveredFile[]> {
   const discovered = new Map<string, DiscoveredFile>();
 
@@ -38,9 +55,9 @@ export async function discoverFiles(harnesses: Record<string, HarnessConfig>): P
 
   return [...discovered.values()].sort((a, b) => {
     return (
-      a.harness.localeCompare(b.harness) ||
-      a.allowedRoot.localeCompare(b.allowedRoot) ||
-      a.relativePath.localeCompare(b.relativePath)
+      compareCodepoints(a.harness, b.harness) ||
+      compareCodepoints(a.allowedRoot, b.allowedRoot) ||
+      compareCodepoints(a.relativePath, b.relativePath)
     );
   });
 }
