@@ -632,7 +632,7 @@ describe('state', () => {
       harness: 'pi',
       allowedRoot: '/root',
       sourceHash: 'abc',
-      exportedPath: '/export/pi/source.jsonl',
+      exportedPath: 'pi/source.jsonl',
       status: 'approved',
       lastScannedAt: '2026-05-22T00:00:00.000Z',
       scanner: 'trufflehog'
@@ -777,7 +777,7 @@ describe('TruffleHog scanner adapter', () => {
     const scanner = createTruffleHogScanner(async () => { throw new Error('missing binary'); });
     const result = await scanner.scanFile('/tmp/session.jsonl');
     expect(result.status).toBe('scanner_error');
-    expect(result.message).toContain('missing binary');
+    expect(result.message).toBe('trufflehog scanner failed');
   });
 
   it('passes the file path to the runner', async () => {
@@ -835,6 +835,12 @@ export function defaultTruffleHogRunner(timeoutMs: number): TruffleHogRunner {
   });
 }
 
+function scannerErrorMessage(exitCode?: number | null): string {
+  return typeof exitCode === 'number'
+    ? `trufflehog scanner failed with exit code ${exitCode}`
+    : 'trufflehog scanner failed';
+}
+
 function hasJsonFinding(stdout: string): boolean {
   return stdout.split('\n').some((line) => {
     const trimmed = line.trim();
@@ -859,9 +865,9 @@ export function createTruffleHogScanner(runner: TruffleHogRunner): Scanner {
         if (result.code === 0) {
           return { status: 'clean', scanner: 'trufflehog', exitCode: 0 };
         }
-        return { status: 'scanner_error', scanner: 'trufflehog', exitCode: result.code ?? undefined, message: result.stderr || `trufflehog exited with ${result.code}` };
-      } catch (error) {
-        return { status: 'scanner_error', scanner: 'trufflehog', message: (error as Error).message };
+        return { status: 'scanner_error', scanner: 'trufflehog', exitCode: result.code ?? undefined, message: scannerErrorMessage(result.code) };
+      } catch {
+        return { status: 'scanner_error', scanner: 'trufflehog', message: scannerErrorMessage() };
       }
     }
   };
@@ -1021,7 +1027,11 @@ export interface ExportResult {
 
 function exportedPathFor(config: PplishConfig, file: DiscoveredFile): string {
   const targetName = config.export.layout === 'flatten' ? path.basename(file.relativePath) : file.relativePath;
-  return path.join(config.exportDir, file.harness, targetName);
+  return path.posix.join(file.harness, targetName.split(path.sep).join('/'));
+}
+
+function resolveExportPath(config: PplishConfig, exportedPath: string): string {
+  return path.join(config.exportDir, exportedPath);
 }
 
 function skipEntry(file: DiscoveredFile, reason: SkipLogEntry['reason'], details: Partial<SkipLogEntry> = {}): SkipLogEntry {
@@ -1041,6 +1051,7 @@ export async function exportSessions(config: PplishConfig, scanner: Scanner, opt
 
   for (const file of files) {
     const target = exportedPathFor(config, file);
+    const targetPath = resolveExportPath(config, target);
     if (seenTargets.has(target)) {
       skipped += 1;
       logs.push(skipEntry(file, 'export_path_collision'));
@@ -1065,22 +1076,22 @@ export async function exportSessions(config: PplishConfig, scanner: Scanner, opt
     const scan = await scanner.scanFile(file.sourcePath);
     if (scan.status === 'credential_detected') {
       skipped += 1;
-      logs.push(skipEntry(file, 'credential_detected', { scanner: scan.scanner, exitCode: scan.exitCode, message: scan.message }));
+      logs.push(skipEntry(file, 'credential_detected'));
       state.files[file.sourcePath] = { harness: file.harness, allowedRoot: file.allowedRoot, sourceHash: hash, exportedPath: target, status: 'skipped', lastScannedAt: new Date().toISOString(), scanner: scan.scanner };
       continue;
     }
     if (scan.status === 'scanner_error' && !config.scanner.failOpen) {
       skipped += 1;
-      logs.push(skipEntry(file, 'scanner_error', { scanner: scan.scanner, exitCode: scan.exitCode, message: scan.message }));
+      logs.push(skipEntry(file, 'scanner_error'));
       state.files[file.sourcePath] = { harness: file.harness, allowedRoot: file.allowedRoot, sourceHash: hash, exportedPath: target, status: 'skipped', lastScannedAt: new Date().toISOString(), scanner: scan.scanner };
       continue;
     }
     if (scan.status === 'scanner_error' && config.scanner.failOpen) {
-      logs.push(skipEntry(file, 'scanner_error', { scanner: scan.scanner, exitCode: scan.exitCode, message: scan.message }));
+      logs.push(skipEntry(file, 'scanner_error'));
     }
 
-    await mkdir(path.dirname(target), { recursive: true });
-    await copyFile(file.sourcePath, target);
+    await mkdir(path.dirname(targetPath), { recursive: true });
+    await copyFile(file.sourcePath, targetPath);
     copied += 1;
     state.files[file.sourcePath] = { harness: file.harness, allowedRoot: file.allowedRoot, sourceHash: hash, exportedPath: target, status: 'approved', lastScannedAt: new Date().toISOString(), scanner: scan.scanner };
   }
@@ -1088,7 +1099,7 @@ export async function exportSessions(config: PplishConfig, scanner: Scanner, opt
   if (config.export.pruneStale) {
     for (const [source, entry] of Object.entries(state.files)) {
       if (!discoveredSources.has(source) && entry.status === 'approved') {
-        await rm(entry.exportedPath, { force: true });
+        await rm(resolveExportPath(config, entry.exportedPath), { force: true });
         entry.status = 'pruned';
       }
     }
@@ -1253,11 +1264,11 @@ Create `README.md`:
 ## Commands
 
 ```sh
-pplish init [--force]
+pplish init [--config <path>] [--force]
 pplish export [--config <path>] [--force]
 ```
 
-`pplish init` writes `~/.pplish/config.json`. It refuses to overwrite unless `--force` is passed.
+`pplish init` writes `~/.pplish/config.json` by default, or the path provided with `--config`. It refuses to overwrite an existing config unless `--force` is passed.
 
 `pplish export` validates config, discovers configured session files, scans new or changed files for credentials, and copies approved files to `~/.pplish/exports` by default.
 
