@@ -5,11 +5,11 @@
 ## Commands
 
 ```sh
-pplish init [--force]
+pplish init [--config <path>] [--force]
 pplish export [--config <path>] [--force]
 ```
 
-`pplish init` writes `~/.pplish/config.json`. It refuses to overwrite an existing config unless `--force` is passed.
+`pplish init` writes `~/.pplish/config.json` by default, or the path provided with `--config`. It refuses to overwrite an existing config unless `--force` is passed.
 
 `pplish export` validates config, discovers configured session files, scans new or changed files for credentials, and copies approved files to `~/.pplish/exports` by default.
 
@@ -37,7 +37,7 @@ pplish export [--config <path>] [--force]
 - Discovery only searches configured allowed directories.
 - Scanner failures fail closed by default.
 - Files with detected credentials are skipped.
-- Skipped files are logged under `<exportDir>/logs`.
+- Files skipped for safety reasons, such as credential detection, scanner failure, path collision, or similar issues, are logged under `<exportDir>/logs`.
 - State is stored at `<exportDir>/state.json`.
 - Unchanged approved files are not rescanned unless `--force` is passed.
 - v1 treats session files as regular uncompressed files.

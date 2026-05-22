@@ -131,7 +131,7 @@ State is stored centrally in the export directory:
 ~/.pplish/exports/state.json
 ```
 
-State is keyed by normalized absolute source path and uses this shape:
+State is keyed by normalized absolute source path. Exported paths are stored relative to the export directory and use this shape:
 
 ```json
 {
@@ -141,7 +141,7 @@ State is keyed by normalized absolute source path and uses this shape:
       "harness": "pi",
       "allowedRoot": "/absolute/source/root",
       "sourceHash": "sha256...",
-      "exportedPath": "/home/user/.pplish/exports/pi/session.jsonl",
+      "exportedPath": "pi/session.jsonl",
       "status": "approved",
       "lastScannedAt": "2026-05-22T00:00:00.000Z",
       "scanner": "trufflehog"
@@ -219,7 +219,7 @@ Default minimal entries include:
 
 Supported skip reasons include credential detection, scanner error in fail-closed mode, export path collision, unreadable source file, and invalid discovered file state.
 
-When `export.logVerbosity` is `detailed`, entries may include scanner name, exit code, stderr summary, and non-secret scanner metadata. Logs must not store actual secret values.
+When `export.logVerbosity` is `detailed`, entries may include scanner name, scanner exit code, and sanitized non-secret scanner metadata. Logs must never store raw scanner stderr, raw scanner messages, or actual secret values.
 
 ## Testing strategy
 
