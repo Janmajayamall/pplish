@@ -9,13 +9,13 @@ export function createCli(): Command {
   return program;
 }
 
-export function isDirectRun(): boolean {
-  if (!process.argv[1]) {
+export function isDirectRun(moduleUrl = import.meta.url, invokedPath = process.argv[1]): boolean {
+  if (!invokedPath) {
     return false;
   }
 
   try {
-    return realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1]);
+    return realpathSync(fileURLToPath(moduleUrl)) === realpathSync(invokedPath);
   } catch {
     return false;
   }

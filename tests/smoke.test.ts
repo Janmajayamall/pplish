@@ -1,6 +1,7 @@
 import { mkdtempSync, symlinkSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createCli, isDirectRun } from '../src/index.js';
 
@@ -23,11 +24,10 @@ describe('CLI module', () => {
   it('detects direct execution through a symlinked bin path', () => {
     const tempDir = mkdtempSync(join(tmpdir(), 'pplish-bin-'));
     tempDirs.push(tempDir);
+    const modulePath = resolve('src/index.ts');
     const symlinkPath = join(tempDir, 'pplish');
-    symlinkSync(resolve('src/index.ts'), symlinkPath);
+    symlinkSync(modulePath, symlinkPath);
 
-    process.argv[1] = symlinkPath;
-
-    expect(isDirectRun()).toBe(true);
+    expect(isDirectRun(pathToFileURL(modulePath).href, symlinkPath)).toBe(true);
   });
 });
