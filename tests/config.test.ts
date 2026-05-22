@@ -70,6 +70,21 @@ describe('paths and config', () => {
     expect(config.harnesses.pi.allowedList).toEqual([dir]);
   });
 
+  it('rejects empty allowed dirs', async () => {
+    const dir = makeTempDir();
+    const configPath = join(dir, 'config.json');
+    writeFileSync(configPath, JSON.stringify({ harnesses: { pi: { allowedList: [''] } } }));
+
+    await expect(loadConfig(configPath)).rejects.toMatchObject({
+      issues: [
+        expect.objectContaining({
+          code: 'too_small',
+          path: ['harnesses', 'pi', 'allowedList', 0]
+        })
+      ]
+    });
+  });
+
   it('rejects relative allowed dirs', async () => {
     const dir = makeTempDir();
     const configPath = join(dir, 'config.json');
@@ -108,6 +123,14 @@ describe('paths and config', () => {
     });
   });
 
+  it('rejects relative export dirs', async () => {
+    const dir = makeTempDir();
+    const configPath = join(dir, 'config.json');
+    writeFileSync(configPath, JSON.stringify({ exportDir: 'relative/exports', harnesses: { pi: { allowedList: [dir] } } }));
+
+    await expect(loadConfig(configPath)).rejects.toThrow('exportDir must be absolute or start with ~');
+  });
+
   it('rejects empty patterns when provided', async () => {
     const dir = makeTempDir();
     const configPath = join(dir, 'config.json');
@@ -123,6 +146,36 @@ describe('paths and config', () => {
     });
   });
 
+  it('rejects empty pattern strings', async () => {
+    const dir = makeTempDir();
+    const configPath = join(dir, 'config.json');
+    writeFileSync(configPath, JSON.stringify({ harnesses: { pi: { allowedList: [dir], patterns: [''] } } }));
+
+    await expect(loadConfig(configPath)).rejects.toMatchObject({
+      issues: [
+        expect.objectContaining({
+          code: 'too_small',
+          path: ['harnesses', 'pi', 'patterns', 0]
+        })
+      ]
+    });
+  });
+
+  it('rejects empty additional pattern strings', async () => {
+    const dir = makeTempDir();
+    const configPath = join(dir, 'config.json');
+    writeFileSync(configPath, JSON.stringify({ harnesses: { pi: { allowedList: [dir], additionalPatterns: [''] } } }));
+
+    await expect(loadConfig(configPath)).rejects.toMatchObject({
+      issues: [
+        expect.objectContaining({
+          code: 'too_small',
+          path: ['harnesses', 'pi', 'additionalPatterns', 0]
+        })
+      ]
+    });
+  });
+
   it('starter config contains required harness structure and trailing newline', () => {
     const configJson = starterConfigJson();
     const parsed = JSON.parse(configJson);
@@ -130,10 +183,12 @@ describe('paths and config', () => {
     expect(configJson.endsWith('\n')).toBe(true);
     expect(parsed.harnesses.pi).toEqual({
       allowedList: ['~/.pi/agent/sessions'],
+      patterns: ['**/*.jsonl'],
       additionalPatterns: []
     });
     expect(parsed.harnesses.claude).toEqual({
       allowedList: ['~/.claude/projects'],
+      patterns: ['**/*.jsonl'],
       additionalPatterns: []
     });
     expect(parsed.harnesses.customHarness).toEqual({

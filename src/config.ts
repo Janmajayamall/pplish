@@ -4,14 +4,16 @@ import { z } from 'zod';
 import type { PplishConfig } from './types.js';
 import { ensureDir, expandHome, isExpandableAbsolute, normalizeAbsolute } from './paths.js';
 
+const nonEmptyString = z.string().min(1);
+
 const harnessSchema = z.object({
-  allowedList: z.array(z.string()).min(1),
-  patterns: z.array(z.string()).min(1).optional(),
-  additionalPatterns: z.array(z.string()).optional()
+  allowedList: z.array(nonEmptyString).min(1),
+  patterns: z.array(nonEmptyString).min(1).optional(),
+  additionalPatterns: z.array(nonEmptyString).optional()
 });
 
 const rawConfigSchema = z.object({
-  exportDir: z.string().default('~/.pplish/exports'),
+  exportDir: nonEmptyString.default('~/.pplish/exports'),
   scanner: z.object({
     type: z.literal('trufflehog').default('trufflehog'),
     failOpen: z.boolean().default(false),
@@ -41,8 +43,8 @@ export function starterConfigJson(): string {
       logVerbosity: 'minimal'
     },
     harnesses: {
-      pi: { allowedList: ['~/.pi/agent/sessions'], additionalPatterns: [] },
-      claude: { allowedList: ['~/.claude/projects'], additionalPatterns: [] },
+      pi: { allowedList: ['~/.pi/agent/sessions'], patterns: ['**/*.jsonl'], additionalPatterns: [] },
+      claude: { allowedList: ['~/.claude/projects'], patterns: ['**/*.jsonl'], additionalPatterns: [] },
       customHarness: {
         allowedList: ['/absolute/path/to/sessions'],
         patterns: ['**/*.json', '**/*.jsonl'],
@@ -55,19 +57,21 @@ export function starterConfigJson(): string {
 export async function writeStarterConfig(configPath = defaultConfigPath(), force = false): Promise<void> {
   const resolvedPath = normalizeAbsolute(configPath);
 
-  try {
-    await fs.access(resolvedPath, constants.F_OK);
-    if (!force) {
-      throw new Error(`Config already exists at ${resolvedPath}; pass --force to overwrite`);
-    }
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-      throw error;
-    }
+  await ensureDir(path.dirname(resolvedPath));
+
+  if (force) {
+    await fs.writeFile(resolvedPath, starterConfigJson(), 'utf8');
+    return;
   }
 
-  await ensureDir(path.dirname(resolvedPath));
-  await fs.writeFile(resolvedPath, starterConfigJson(), 'utf8');
+  try {
+    await fs.writeFile(resolvedPath, starterConfigJson(), { encoding: 'utf8', flag: 'wx' });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+      throw new Error(`Config already exists at ${resolvedPath}; pass --force to overwrite`);
+    }
+    throw error;
+  }
 }
 
 export async function loadConfig(configPath = defaultConfigPath()): Promise<PplishConfig> {
@@ -81,6 +85,10 @@ export async function loadConfig(configPath = defaultConfigPath()): Promise<Ppli
         throw new Error('allowedList entries must be absolute or start with ~');
       }
     }
+  }
+
+  if (!isExpandableAbsolute(parsed.exportDir)) {
+    throw new Error('exportDir must be absolute or start with ~');
   }
 
   const exportDir = normalizeAbsolute(parsed.exportDir);
