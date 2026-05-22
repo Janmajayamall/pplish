@@ -13,6 +13,8 @@ pplish export [--config <path>] [--force]
 
 `pplish export` validates config, discovers configured session files, scans new or changed files for credentials, and copies approved files to `~/.pplish/exports` by default.
 
+When run in an interactive terminal, `pplish export` shows a progress bar while processing discovered files. Non-interactive runs, such as redirected output or CI logs, keep the plain one-line summary.
+
 ## Example config
 
 ```json
@@ -35,6 +37,7 @@ pplish export [--config <path>] [--force]
 ## Safety defaults
 
 - Discovery only searches configured allowed directories.
+- A harness with `allowedList: []` intentionally discovers no files for that harness.
 - Scanner failures fail closed by default.
 - Files with detected credentials are skipped.
 - Files skipped for safety reasons, such as credential detection, scanner failure, path collision, or similar issues, are logged under `<exportDir>/logs`.
