@@ -28,11 +28,11 @@ Before a session file is exported, `pplish` scans it for credentials through a s
 `pplish` has two v1 commands:
 
 ```text
-pplish init [--force]
+pplish init [--config <path>] [--force]
 pplish export [--config <path>] [--force]
 ```
 
-`pplish init` creates `~/.pplish/config.json` with starter configuration. If the config already exists, it refuses to overwrite unless `--force` is passed.
+`pplish init` creates `~/.pplish/config.json` with starter configuration by default, or writes the starter configuration to the path provided with `--config`. If the config already exists, it refuses to overwrite unless `--force` is passed.
 
 `pplish export` validates configuration before doing any discovery, scanning, copying, state writes, or log writes. `--force` causes all discovered files to be rescanned even when their hash is unchanged.
 
