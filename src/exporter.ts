@@ -7,8 +7,15 @@ import { ensureDir } from './paths.js';
 import { loadState, saveState } from './state.js';
 import type { DiscoveredFile, PplishConfig, ScanResult, Scanner, SkipLogEntry, StateFileEntry } from './types.js';
 
+export interface ProgressReporter {
+  start?(total: number): void;
+  advance?(completed: number, total: number): void;
+  finish?(result: ExportResult): void;
+}
+
 export interface ExportOptions {
   force: boolean;
+  progress?: ProgressReporter;
 }
 
 export interface ExportResult {
@@ -33,6 +40,13 @@ export async function exportSessions(
   const skipEntries: SkipLogEntry[] = [];
   const now = () => new Date().toISOString();
   const result: ExportResult = { discovered: discovered.length, scanned: 0, copied: 0, skipped: 0 };
+  let completed = 0;
+  options.progress?.start?.(discovered.length);
+
+  const advanceProgress = () => {
+    completed += 1;
+    options.progress?.advance?.(completed, discovered.length);
+  };
 
   for (const file of discovered) {
     const targetRelativePath = targetRelativePathFor(config, file);
@@ -45,6 +59,7 @@ export async function exportSessions(
       result.skipped += 1;
       skipEntries.push(skipEntry(file, 'invalid_discovered_file_state', now()));
       state.files[file.sourcePath] = stateEntry(file, '', '', 'skipped', now(), 'exporter');
+      advanceProgress();
       continue;
     }
 
@@ -52,6 +67,7 @@ export async function exportSessions(
       result.skipped += 1;
       skipEntries.push(skipEntry(file, 'export_path_collision', now()));
       state.files[file.sourcePath] = stateEntry(file, '', targetKey, 'skipped', now(), 'exporter');
+      advanceProgress();
       continue;
     }
     usedTargets.add(targetKey);
@@ -61,6 +77,7 @@ export async function exportSessions(
       result.skipped += 1;
       skipEntries.push(skipEntry(file, 'export_path_collision', now()));
       state.files[file.sourcePath] = stateEntry(file, '', targetKey, 'skipped', now(), 'exporter');
+      advanceProgress();
       continue;
     }
 
@@ -71,6 +88,7 @@ export async function exportSessions(
       result.skipped += 1;
       skipEntries.push(skipEntry(file, 'unreadable_source', now()));
       state.files[file.sourcePath] = stateEntry(file, '', targetKey, 'skipped', now(), 'exporter');
+      advanceProgress();
       continue;
     }
 
@@ -79,6 +97,7 @@ export async function exportSessions(
 
     if (unchangedApproved) {
       result.skipped += 1;
+      advanceProgress();
       continue;
     }
 
@@ -92,6 +111,7 @@ export async function exportSessions(
         await removePreviousExport(config.exportDir, previous);
       }
       state.files[file.sourcePath] = stateEntry(file, sourceHash, targetKey, 'skipped', now(), scan.scanner);
+      advanceProgress();
       continue;
     }
 
@@ -104,6 +124,7 @@ export async function exportSessions(
           await removePreviousExport(config.exportDir, previous);
         }
         state.files[file.sourcePath] = stateEntry(file, sourceHash, targetKey, 'skipped', now(), scan.scanner);
+        advanceProgress();
         continue;
       }
     }
@@ -111,6 +132,7 @@ export async function exportSessions(
     await copyFile(file.sourcePath, targetPath, previous?.status === 'approved' && previous.exportedPath === targetKey ? false : true);
     result.copied += 1;
     state.files[file.sourcePath] = stateEntry(file, sourceHash, targetKey, 'approved', now(), scan.scanner);
+    advanceProgress();
   }
 
   if (config.export.pruneStale) {
@@ -138,7 +160,9 @@ export async function exportSessions(
   await saveState(config.exportDir, state);
   const logPath = await appendSkipLog(config.exportDir, skipEntries);
 
-  return logPath ? { ...result, logPath } : result;
+  const finalResult = logPath ? { ...result, logPath } : result;
+  options.progress?.finish?.(finalResult);
+  return finalResult;
 }
 
 function targetRelativePathFor(config: PplishConfig, file: DiscoveredFile): string {

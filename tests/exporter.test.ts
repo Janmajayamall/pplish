@@ -74,6 +74,105 @@ describe('exportSessions', () => {
     expect(Object.values(state.files)[0]).toMatchObject({ status: 'approved', exportedPath: 'pi/nested/session.jsonl' });
   });
 
+
+  it('exports zero files when a harness has an empty allowed list', async () => {
+    const sourceRoot = makeTempDir();
+    const exportDir = makeTempDir();
+    await writeSession(sourceRoot, 'session.jsonl', '{"ok":true}\n');
+    const testScanner = scanner([]);
+
+    const result = await exportSessions(
+      config(sourceRoot, exportDir, { harnesses: { pi: { allowedList: [], patterns: ['**/*.jsonl'] } } }),
+      testScanner,
+      { force: false }
+    );
+
+    expect(result).toMatchObject({ discovered: 0, scanned: 0, copied: 0, skipped: 0 });
+    expect(testScanner.calls).toEqual([]);
+  });
+
+  it('reports export progress start and one advance per discovered file', async () => {
+    const sourceRoot = makeTempDir();
+    const exportDir = makeTempDir();
+    await writeSession(sourceRoot, 'a.jsonl', 'a\n');
+    await writeSession(sourceRoot, 'b.jsonl', 'b\n');
+    const events: string[] = [];
+
+    const result = await exportSessions(
+      config(sourceRoot, exportDir),
+      scanner([
+        { status: 'clean', scanner: 'test-scanner' },
+        { status: 'credential_detected', scanner: 'test-scanner' }
+      ]),
+      {
+        force: false,
+        progress: {
+          start(total) {
+            events.push(`start:${total}`);
+          },
+          advance(completed, total) {
+            events.push(`advance:${completed}/${total}`);
+          },
+          finish(finalResult) {
+            events.push(`finish:${finalResult.discovered}/${finalResult.copied}/${finalResult.skipped}`);
+          }
+        }
+      }
+    );
+
+    expect(result).toMatchObject({ discovered: 2, scanned: 2, copied: 1, skipped: 1 });
+    expect(events).toEqual(['start:2', 'advance:1/2', 'advance:2/2', 'finish:2/1/1']);
+  });
+
+  it('allows partial export progress reporters', async () => {
+    const sourceRoot = makeTempDir();
+    const exportDir = makeTempDir();
+    await writeSession(sourceRoot, 'session.jsonl', 'clean\n');
+    const advances: string[] = [];
+
+    const result = await exportSessions(
+      config(sourceRoot, exportDir),
+      scanner([{ status: 'clean', scanner: 'test-scanner' }]),
+      {
+        force: false,
+        progress: {
+          advance(completed, total) {
+            advances.push(`${completed}/${total}`);
+          }
+        }
+      }
+    );
+
+    expect(result).toMatchObject({ discovered: 1, scanned: 1, copied: 1, skipped: 0 });
+    expect(advances).toEqual(['1/1']);
+  });
+
+  it('allows export progress reporters without an advance callback', async () => {
+    const sourceRoot = makeTempDir();
+    const exportDir = makeTempDir();
+    await writeSession(sourceRoot, 'session.jsonl', 'clean\n');
+    const events: string[] = [];
+
+    const result = await exportSessions(
+      config(sourceRoot, exportDir),
+      scanner([{ status: 'clean', scanner: 'test-scanner' }]),
+      {
+        force: false,
+        progress: {
+          start(total) {
+            events.push(`start:${total}`);
+          },
+          finish(finalResult) {
+            events.push(`finish:${finalResult.discovered}`);
+          }
+        }
+      }
+    );
+
+    expect(result).toMatchObject({ discovered: 1, scanned: 1, copied: 1, skipped: 0 });
+    expect(events).toEqual(['start:1', 'finish:1']);
+  });
+
   it('skips and logs credential-positive files', async () => {
     const sourceRoot = makeTempDir();
     const exportDir = makeTempDir();
