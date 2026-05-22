@@ -1,0 +1,183 @@
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { basename, join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { exportSessions } from '../src/exporter.js';
+import { loadState } from '../src/state.js';
+import type { PplishConfig, ScanResult, Scanner } from '../src/types.js';
+
+const tempDirs: string[] = [];
+
+function makeTempDir(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'pplish-exporter-'));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  for (const dir of tempDirs.splice(0)) {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function config(root: string, exportDir: string, overrides: Partial<PplishConfig> = {}): PplishConfig {
+  return {
+    exportDir,
+    scanner: { type: 'trufflehog', failOpen: false, timeoutMs: 30000, ...overrides.scanner },
+    export: {
+      layout: 'preserve-relative-paths',
+      pruneStale: false,
+      keepPreviousOnScanFailure: true,
+      logVerbosity: 'minimal',
+      ...overrides.export
+    },
+    harnesses: overrides.harnesses ?? {
+      pi: { allowedList: [root], patterns: ['**/*.jsonl'] }
+    }
+  };
+}
+
+function scanner(results: ScanResult[]): Scanner & { calls: string[] } {
+  const calls: string[] = [];
+  return {
+    calls,
+    async scanFile(filePath: string): Promise<ScanResult> {
+      calls.push(filePath);
+      return results.shift() ?? { status: 'clean', scanner: 'test-scanner' };
+    }
+  };
+}
+
+async function writeSession(root: string, relativePath: string, text: string): Promise<string> {
+  const filePath = join(root, relativePath);
+  await mkdir(join(filePath, '..'), { recursive: true });
+  writeFileSync(filePath, text, 'utf8');
+  return filePath;
+}
+
+describe('exportSessions', () => {
+  it('scans and copies a clean file on the first run', async () => {
+    const sourceRoot = makeTempDir();
+    const exportDir = makeTempDir();
+    await writeSession(sourceRoot, 'nested/session.jsonl', '{"ok":true}\n');
+    const testScanner = scanner([{ status: 'clean', scanner: 'test-scanner' }]);
+
+    const result = await exportSessions(config(sourceRoot, exportDir), testScanner, { force: false });
+
+    const exportedPath = join(exportDir, 'pi', 'nested/session.jsonl');
+    expect(result).toMatchObject({ discovered: 1, scanned: 1, copied: 1, skipped: 0 });
+    expect(existsSync(exportedPath)).toBe(true);
+    expect(readFileSync(exportedPath, 'utf8')).toBe('{"ok":true}\n');
+    expect(testScanner.calls).toHaveLength(1);
+    const state = await loadState(exportDir);
+    expect(Object.values(state.files)[0]).toMatchObject({ status: 'approved', exportedPath: 'pi/nested/session.jsonl' });
+  });
+
+  it('skips and logs credential-positive files', async () => {
+    const sourceRoot = makeTempDir();
+    const exportDir = makeTempDir();
+    const sourcePath = await writeSession(sourceRoot, 'secret.jsonl', '{"token":"secret"}\n');
+    const testScanner = scanner([
+      { status: 'credential_detected', scanner: 'test-scanner', exitCode: 1, message: 'secret detected' }
+    ]);
+
+    const result = await exportSessions(config(sourceRoot, exportDir), testScanner, { force: false });
+
+    expect(result).toMatchObject({ discovered: 1, scanned: 1, copied: 0, skipped: 1 });
+    expect(result.logPath).toBeDefined();
+    expect(existsSync(join(exportDir, 'pi', 'secret.jsonl'))).toBe(false);
+    const log = JSON.parse(readFileSync(result.logPath!, 'utf8'));
+    expect(log.entries[0]).toMatchObject({ sourcePath, reason: 'credential_detected', scanner: 'test-scanner' });
+    const state = await loadState(exportDir);
+    expect(Object.values(state.files)[0]).toMatchObject({ status: 'skipped' });
+  });
+
+  it('does not rescan unchanged approved files unless forced', async () => {
+    const sourceRoot = makeTempDir();
+    const exportDir = makeTempDir();
+    await writeSession(sourceRoot, 'session.jsonl', '{"ok":true}\n');
+
+    await exportSessions(config(sourceRoot, exportDir), scanner([{ status: 'clean', scanner: 'test-scanner' }]), { force: false });
+    const secondScanner = scanner([]);
+    const second = await exportSessions(config(sourceRoot, exportDir), secondScanner, { force: false });
+    const forcedScanner = scanner([{ status: 'clean', scanner: 'test-scanner' }]);
+    const forced = await exportSessions(config(sourceRoot, exportDir), forcedScanner, { force: true });
+
+    expect(second).toMatchObject({ discovered: 1, scanned: 0, copied: 0, skipped: 1 });
+    expect(secondScanner.calls).toHaveLength(0);
+    expect(forced).toMatchObject({ discovered: 1, scanned: 1, copied: 1, skipped: 0 });
+    expect(forcedScanner.calls).toHaveLength(1);
+  });
+
+  it('copies scanner-error files when fail-open is enabled and logs the failure', async () => {
+    const sourceRoot = makeTempDir();
+    const exportDir = makeTempDir();
+    await writeSession(sourceRoot, 'session.jsonl', '{"ok":true}\n');
+    const testScanner = scanner([{ status: 'scanner_error', scanner: 'test-scanner', exitCode: 2, message: 'boom' }]);
+
+    const result = await exportSessions(config(sourceRoot, exportDir, { scanner: { failOpen: true } as PplishConfig['scanner'] }), testScanner, { force: false });
+
+    expect(result).toMatchObject({ discovered: 1, scanned: 1, copied: 1, skipped: 0 });
+    expect(result.logPath).toBeDefined();
+    expect(existsSync(join(exportDir, 'pi', 'session.jsonl'))).toBe(true);
+    const log = JSON.parse(readFileSync(result.logPath!, 'utf8'));
+    expect(log.entries[0]).toMatchObject({ reason: 'scanner_error', exitCode: 2, message: 'boom' });
+  });
+
+  it('skips flatten-layout target collisions instead of overwriting', async () => {
+    const sourceRoot = makeTempDir();
+    const exportDir = makeTempDir();
+    await writeSession(sourceRoot, 'a/session.jsonl', 'first\n');
+    await writeSession(sourceRoot, 'b/session.jsonl', 'second\n');
+
+    const result = await exportSessions(
+      config(sourceRoot, exportDir, { export: { layout: 'flatten' } as PplishConfig['export'] }),
+      scanner([{ status: 'clean', scanner: 'test-scanner' }]),
+      { force: false }
+    );
+
+    const exportedPath = join(exportDir, 'pi', 'session.jsonl');
+    expect(result).toMatchObject({ discovered: 2, scanned: 1, copied: 1, skipped: 1 });
+    expect(readFileSync(exportedPath, 'utf8')).toBe('first\n');
+    expect(result.logPath).toBeDefined();
+    const log = JSON.parse(readFileSync(result.logPath!, 'utf8'));
+    expect(log.entries[0]).toMatchObject({ reason: 'export_path_collision' });
+  });
+
+  it('keeps the old approved export when a changed source later fails closed scanning', async () => {
+    const sourceRoot = makeTempDir();
+    const exportDir = makeTempDir();
+    await writeSession(sourceRoot, 'session.jsonl', 'clean\n');
+    await exportSessions(config(sourceRoot, exportDir), scanner([{ status: 'clean', scanner: 'test-scanner' }]), { force: false });
+    await writeSession(sourceRoot, 'session.jsonl', 'secret\n');
+
+    const result = await exportSessions(
+      config(sourceRoot, exportDir),
+      scanner([{ status: 'credential_detected', scanner: 'test-scanner' }]),
+      { force: false }
+    );
+
+    expect(result).toMatchObject({ discovered: 1, scanned: 1, copied: 0, skipped: 1 });
+    expect(readFileSync(join(exportDir, 'pi', 'session.jsonl'), 'utf8')).toBe('clean\n');
+  });
+
+  it('prunes stale approved exports when configured', async () => {
+    const sourceRoot = makeTempDir();
+    const exportDir = makeTempDir();
+    const sourcePath = await writeSession(sourceRoot, 'session.jsonl', '{"ok":true}\n');
+    await exportSessions(config(sourceRoot, exportDir), scanner([{ status: 'clean', scanner: 'test-scanner' }]), { force: false });
+    rmSync(sourcePath);
+
+    const result = await exportSessions(
+      config(sourceRoot, exportDir, { export: { pruneStale: true } as PplishConfig['export'] }),
+      scanner([]),
+      { force: false }
+    );
+
+    expect(result).toMatchObject({ discovered: 0, scanned: 0, copied: 0, skipped: 0 });
+    expect(existsSync(join(exportDir, 'pi', basename(sourcePath)))).toBe(false);
+    const state = await loadState(exportDir);
+    expect(Object.values(state.files)[0]).toMatchObject({ status: 'pruned' });
+  });
+});
