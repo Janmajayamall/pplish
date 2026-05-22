@@ -102,6 +102,8 @@ For built-in harnesses, default patterns are used when `patterns` is omitted. If
 
 Discovery must never traverse outside configured allowed roots. Export path calculations use the matching allowed root as the base for relative paths.
 
+V1 treats discovered session files as regular uncompressed files. Patterns should match files that can be scanned directly by the configured scanner. Compressed, encrypted, or container formats are out of scope until the scanner pipeline explicitly supports unpacking or decoding them.
+
 ## Export flow
 
 For each `pplish export` run:
