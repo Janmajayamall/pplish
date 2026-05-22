@@ -11,6 +11,12 @@ export interface HarnessConfig {
   additionalPatterns?: string[];
 }
 
+export interface HtmlExportConfig {
+  enabled: boolean;
+  showRawEvents: boolean;
+  subagentDirectoryNames: Record<HarnessName, string[]>;
+}
+
 export interface PplishConfig {
   exportDir: string;
   scanner: {
@@ -23,6 +29,7 @@ export interface PplishConfig {
     pruneStale: boolean;
     keepPreviousOnScanFailure: boolean;
     logVerbosity: LogVerbosity;
+    html: HtmlExportConfig;
   };
   harnesses: Record<HarnessName, HarnessConfig>;
 }

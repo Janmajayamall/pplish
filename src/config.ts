@@ -1,10 +1,18 @@
 import { promises as fs, constants } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
-import type { PplishConfig } from './types.js';
+import type { HarnessName, PplishConfig } from './types.js';
 import { ensureDir, expandHome, isExpandableAbsolute, normalizeAbsolute } from './paths.js';
 
 const nonEmptyString = z.string().min(1);
+const defaultHtmlSubagentDirectoryNames: Record<HarnessName, string[]> = {
+  claude: ['subagents'],
+  pi: []
+};
+
+function cloneSubagentDirectoryNames(names: Record<HarnessName, string[]>): Record<HarnessName, string[]> {
+  return Object.fromEntries(Object.entries(names).map(([harness, directoryNames]) => [harness, [...directoryNames]]));
+}
 
 const harnessSchema = z.object({
   allowedList: z.array(nonEmptyString),
@@ -23,7 +31,12 @@ const rawConfigSchema = z.object({
     layout: z.enum(['preserve-relative-paths', 'flatten']).default('preserve-relative-paths'),
     pruneStale: z.boolean().default(false),
     keepPreviousOnScanFailure: z.boolean().default(true),
-    logVerbosity: z.enum(['minimal', 'detailed']).default('minimal')
+    logVerbosity: z.enum(['minimal', 'detailed']).default('minimal'),
+    html: z.object({
+      enabled: z.boolean().default(false),
+      showRawEvents: z.boolean().default(false),
+      subagentDirectoryNames: z.record(z.array(nonEmptyString)).default({})
+    }).default({})
   }).default({}),
   harnesses: z.record(harnessSchema).refine((value) => Object.keys(value).length > 0, 'at least one harness is required')
 });
@@ -40,7 +53,12 @@ export function starterConfigJson(): string {
       layout: 'preserve-relative-paths',
       pruneStale: false,
       keepPreviousOnScanFailure: true,
-      logVerbosity: 'minimal'
+      logVerbosity: 'minimal',
+      html: {
+        enabled: false,
+        showRawEvents: false,
+        subagentDirectoryNames: { claude: ['subagents'], pi: [] }
+      }
     },
     harnesses: {
       pi: { allowedList: ['~/.pi/agent/sessions'], patterns: ['**/*.jsonl'], additionalPatterns: [] },
@@ -95,9 +113,21 @@ export async function loadConfig(configPath = defaultConfigPath()): Promise<Ppli
   await ensureDir(exportDir);
   await fs.access(exportDir, constants.W_OK);
 
+  const html = {
+    ...parsed.export.html,
+    subagentDirectoryNames: {
+      ...cloneSubagentDirectoryNames(defaultHtmlSubagentDirectoryNames),
+      ...cloneSubagentDirectoryNames(parsed.export.html.subagentDirectoryNames)
+    }
+  };
+
   return {
     ...parsed,
     exportDir,
+    export: {
+      ...parsed.export,
+      html
+    },
     harnesses: Object.fromEntries(
       Object.entries(parsed.harnesses).map(([name, harness]) => [
         name,

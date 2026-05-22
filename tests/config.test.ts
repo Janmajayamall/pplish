@@ -65,9 +65,30 @@ describe('paths and config', () => {
       layout: 'preserve-relative-paths',
       pruneStale: false,
       keepPreviousOnScanFailure: true,
-      logVerbosity: 'minimal'
+      logVerbosity: 'minimal',
+      html: {
+        enabled: false,
+        showRawEvents: false,
+        subagentDirectoryNames: {
+          claude: ['subagents'],
+          pi: []
+        }
+      }
     });
     expect(config.harnesses.pi.allowedList).toEqual([dir]);
+  });
+
+  it('does not share mutable default html subagent directory arrays across loads', async () => {
+    const dir = makeTempDir();
+    const configPath = join(dir, 'config.json');
+    writeFileSync(configPath, JSON.stringify({ harnesses: { pi: { allowedList: [dir] } } }));
+
+    const first = await loadConfig(configPath);
+    const second = await loadConfig(configPath);
+
+    first.export.html.subagentDirectoryNames.claude.push('workers');
+
+    expect(second.export.html.subagentDirectoryNames.claude).toEqual(['subagents']);
   });
 
   it('rejects empty allowed dirs', async () => {
@@ -171,11 +192,52 @@ describe('paths and config', () => {
     });
   });
 
+  it('loads custom html export config', async () => {
+    const dir = makeTempDir();
+    const configPath = join(dir, 'config.json');
+    writeFileSync(
+      configPath,
+      JSON.stringify({
+        harnesses: { pi: { allowedList: [dir] } },
+        export: {
+          html: {
+            enabled: true,
+            showRawEvents: true,
+            subagentDirectoryNames: {
+              claude: ['subagents', 'workers'],
+              customHarness: ['nested-agents']
+            }
+          }
+        }
+      })
+    );
+
+    const config = await loadConfig(configPath);
+
+    expect(config.export.html).toEqual({
+      enabled: true,
+      showRawEvents: true,
+      subagentDirectoryNames: {
+        claude: ['subagents', 'workers'],
+        pi: [],
+        customHarness: ['nested-agents']
+      }
+    });
+  });
+
   it('starter config contains required harness structure and trailing newline', () => {
     const configJson = starterConfigJson();
     const parsed = JSON.parse(configJson);
 
     expect(configJson.endsWith('\n')).toBe(true);
+    expect(parsed.export.html).toEqual({
+      enabled: false,
+      showRawEvents: false,
+      subagentDirectoryNames: {
+        claude: ['subagents'],
+        pi: []
+      }
+    });
     expect(parsed.harnesses.pi).toEqual({
       allowedList: ['~/.pi/agent/sessions'],
       patterns: ['**/*.jsonl'],
