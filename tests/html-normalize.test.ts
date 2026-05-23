@@ -2,7 +2,7 @@ import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { flatHtmlFileName, htmlOutputPath, isSubagentRelativePath } from '../src/html/filename.js';
+import { MAX_FLAT_HTML_FILENAME_LENGTH, flatHtmlFileName, htmlOutputPath, isSubagentRelativePath } from '../src/html/filename.js';
 import { readJsonlRecords } from '../src/html/jsonl.js';
 import { normalizeSessionRecords } from '../src/html/normalize.js';
 
@@ -85,13 +85,16 @@ describe('html normalization', () => {
     expect(flatHtmlFileName('pi', 'a/session.jsonl')).not.toBe(flatHtmlFileName('pi', 'b/session.jsonl'));
   });
 
-  it('caps readable html filename slugs while preserving hash suffix', () => {
+  it('caps total html filename length while preserving readable prefix and hash suffix', () => {
+    const longHarness = 'very-long-harness-name-'.repeat(20);
     const longRelativePath = `${'very-long-directory/'.repeat(20)}${'session-name-'.repeat(20)}.jsonl`;
-    const fileName = flatHtmlFileName('pi', longRelativePath);
+    const fileName = flatHtmlFileName(longHarness, longRelativePath);
 
-    expect(fileName).toMatch(/^pi-[a-z0-9-]+-[a-f0-9]{8}\.html$/);
-    expect(fileName.length).toBeLessThanOrEqual('pi-'.length + 120 + '-'.length + 8 + '.html'.length);
-    expect(flatHtmlFileName('pi', longRelativePath)).toBe(fileName);
+    expect(fileName).toMatch(/^[a-z0-9-]+-[a-f0-9]{8}\.html$/);
+    expect(fileName.length).toBeLessThanOrEqual(MAX_FLAT_HTML_FILENAME_LENGTH);
+    expect(flatHtmlFileName(longHarness, longRelativePath)).toBe(fileName);
+    expect(flatHtmlFileName(`${longHarness}a`, longRelativePath)).not.toBe(fileName);
+    expect(flatHtmlFileName(longHarness, `${longRelativePath}.different`)).not.toBe(fileName);
   });
 
   it('builds html output paths under an html directory', () => {
