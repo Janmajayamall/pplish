@@ -2,6 +2,7 @@ import { constants, promises as fs } from 'node:fs';
 import path from 'node:path';
 import { discoverFiles } from './discovery.js';
 import { sha256File } from './hash.js';
+import { renderHtmlExports, type HtmlExportFileInput as HtmlExportFile } from './html/export.js';
 import { appendSkipLog } from './logging.js';
 import { ensureDir } from './paths.js';
 import { loadState, saveState } from './state.js';
@@ -28,6 +29,7 @@ export interface ExportResult {
   htmlGenerated?: number;
   htmlSkipped?: number;
   htmlIndexPath?: string;
+  htmlWarnings?: string[];
 }
 
 export async function exportSessions(
@@ -44,6 +46,7 @@ export async function exportSessions(
   const skipEntries: SkipLogEntry[] = [];
   const now = () => new Date().toISOString();
   const result: ExportResult = { discovered: discovered.length, scanned: 0, copied: 0, skipped: 0 };
+  const approvedForHtml = new Map<string, HtmlExportFile>();
   let completed = 0;
   options.progress?.start?.(discovered.length);
 
@@ -100,6 +103,14 @@ export async function exportSessions(
       !options.force && previous?.status === 'approved' && previous.sourceHash === sourceHash;
 
     if (unchangedApproved) {
+      if (previous.exportedPath) {
+        approvedForHtml.set(file.sourcePath, {
+          harness: file.harness,
+          relativePath: file.relativePath,
+          exportedPath: previous.exportedPath,
+          sourcePath: file.sourcePath
+        });
+      }
       result.skipped += 1;
       advanceProgress();
       continue;
@@ -136,6 +147,12 @@ export async function exportSessions(
     await copyFile(file.sourcePath, targetPath, previous?.status === 'approved' && previous.exportedPath === targetKey ? false : true);
     result.copied += 1;
     state.files[file.sourcePath] = stateEntry(file, sourceHash, targetKey, 'approved', now(), scan.scanner);
+    approvedForHtml.set(file.sourcePath, {
+      harness: file.harness,
+      relativePath: file.relativePath,
+      exportedPath: targetKey,
+      sourcePath: file.sourcePath
+    });
     advanceProgress();
   }
 
@@ -164,7 +181,29 @@ export async function exportSessions(
   await saveState(config.exportDir, state);
   const logPath = await appendSkipLog(config.exportDir, skipEntries);
 
-  const finalResult = logPath ? { ...result, logPath } : result;
+  const htmlEnabled = options.htmlEnabled ?? config.export.html.enabled;
+  const htmlResult = htmlEnabled
+    ? await renderHtmlExports({
+        exportDir: config.exportDir,
+        showRawEvents: config.export.html.showRawEvents,
+        pruneStale: config.export.pruneStale,
+        subagentDirectoryNames: config.export.html.subagentDirectoryNames,
+        files: [...approvedForHtml.values()]
+      })
+    : undefined;
+
+  const finalResult: ExportResult = {
+    ...result,
+    ...(logPath ? { logPath } : {}),
+    ...(htmlResult
+      ? {
+          htmlGenerated: htmlResult.generated.length,
+          htmlSkipped: htmlResult.skipped,
+          htmlIndexPath: htmlResult.indexPath,
+          ...(htmlResult.warnings.length > 0 ? { htmlWarnings: htmlResult.warnings } : {})
+        }
+      : {})
+  };
   options.progress?.finish?.(finalResult);
   return finalResult;
 }

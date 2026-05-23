@@ -79,8 +79,9 @@ export function createCli(deps: CliDeps = {}): Command {
         htmlEnabled: options.html
       });
       const logSuffix = result.logPath ? ` skipLog=${result.logPath}` : '';
+      const htmlWarningSuffix = result.htmlWarnings?.length ? ` htmlWarnings=${result.htmlWarnings.length}` : '';
       const htmlSuffix = result.htmlIndexPath
-        ? ` htmlGenerated=${result.htmlGenerated ?? 0} htmlSkipped=${result.htmlSkipped ?? 0} htmlIndex=${result.htmlIndexPath}`
+        ? ` htmlGenerated=${result.htmlGenerated ?? 0} htmlSkipped=${result.htmlSkipped ?? 0}${htmlWarningSuffix} htmlIndex=${result.htmlIndexPath}`
         : '';
       console.log(
         `discovered=${result.discovered} scanned=${result.scanned} copied=${result.copied} skipped=${result.skipped}${htmlSuffix}${logSuffix}`

@@ -26,11 +26,15 @@ function config(root: string, exportDir: string, overrides: Partial<PplishConfig
     exportDir,
     scanner: { type: 'trufflehog', failOpen: false, timeoutMs: 30000, ...overrides.scanner },
     export: {
-      layout: 'preserve-relative-paths',
-      pruneStale: false,
-      keepPreviousOnScanFailure: true,
-      logVerbosity: 'minimal',
-      ...overrides.export
+      layout: overrides.export?.layout ?? 'preserve-relative-paths',
+      pruneStale: overrides.export?.pruneStale ?? false,
+      keepPreviousOnScanFailure: overrides.export?.keepPreviousOnScanFailure ?? true,
+      logVerbosity: overrides.export?.logVerbosity ?? 'minimal',
+      html: {
+        enabled: overrides.export?.html?.enabled ?? false,
+        showRawEvents: overrides.export?.html?.showRawEvents ?? false,
+        subagentDirectoryNames: overrides.export?.html?.subagentDirectoryNames ?? { claude: ['subagents'], pi: [] }
+      }
     },
     harnesses: overrides.harnesses ?? {
       pi: { allowedList: [root], patterns: ['**/*.jsonl'] }
@@ -122,6 +126,83 @@ describe('exportSessions', () => {
 
     expect(result).toMatchObject({ discovered: 2, scanned: 2, copied: 1, skipped: 1 });
     expect(events).toEqual(['start:2', 'advance:1/2', 'advance:2/2', 'finish:2/1/1']);
+  });
+
+  it('generates html for approved files when enabled', async () => {
+    const sourceRoot = makeTempDir();
+    const exportDir = makeTempDir();
+    await writeSession(sourceRoot, 'session.jsonl', '{"type":"session","id":"s1"}\n{"type":"message","id":"u1","message":{"role":"user","content":"hello"}}\n');
+
+    const result = await exportSessions(
+      config(sourceRoot, exportDir, {
+        export: { html: { enabled: true, showRawEvents: false, subagentDirectoryNames: { claude: ['subagents'], pi: [] } } } as PplishConfig['export']
+      }),
+      scanner([{ status: 'clean', scanner: 'test-scanner' }]),
+      { force: false }
+    );
+
+    expect(result.htmlGenerated).toBe(1);
+    expect(result.htmlSkipped).toBe(0);
+    expect(result.htmlIndexPath).toBe(join(exportDir, 'html', 'index.html'));
+    expect(readFileSync(join(exportDir, 'html', 'index.html'), 'utf8')).toContain('session.jsonl');
+  });
+
+  it('generates missing html for unchanged approved files', async () => {
+    const sourceRoot = makeTempDir();
+    const exportDir = makeTempDir();
+    await writeSession(sourceRoot, 'session.jsonl', '{"type":"session","id":"s1"}\n');
+    await exportSessions(config(sourceRoot, exportDir), scanner([{ status: 'clean', scanner: 'test-scanner' }]), { force: false });
+
+    const second = await exportSessions(
+      config(sourceRoot, exportDir, {
+        export: { html: { enabled: true, showRawEvents: false, subagentDirectoryNames: { claude: ['subagents'], pi: [] } } } as PplishConfig['export']
+      }),
+      scanner([]),
+      { force: false }
+    );
+
+    expect(second).toMatchObject({ scanned: 0, copied: 0, skipped: 1, htmlGenerated: 1, htmlSkipped: 0 });
+    expect(existsSync(join(exportDir, 'html', 'index.html'))).toBe(true);
+  });
+
+  it('surfaces html warnings when unchanged approved exports cannot be rendered', async () => {
+    const sourceRoot = makeTempDir();
+    const exportDir = makeTempDir();
+    await writeSession(sourceRoot, 'session.jsonl', '{"type":"session","id":"s1"}\n');
+    await exportSessions(config(sourceRoot, exportDir), scanner([{ status: 'clean', scanner: 'test-scanner' }]), { force: false });
+    writeFileSync(join(exportDir, 'pi', 'session.jsonl'), '{not json}\n', 'utf8');
+
+    const second = await exportSessions(
+      config(sourceRoot, exportDir, {
+        export: { html: { enabled: true, showRawEvents: false, subagentDirectoryNames: { claude: ['subagents'], pi: [] } } } as PplishConfig['export']
+      }),
+      scanner([]),
+      { force: false }
+    );
+
+    expect(second).toMatchObject({ scanned: 0, copied: 0, skipped: 1, htmlGenerated: 0, htmlSkipped: 1 });
+    expect(second.htmlWarnings).toHaveLength(1);
+    expect(second.htmlWarnings?.[0]).toContain('Invalid JSONL');
+  });
+
+  it('excludes claude subagent paths from html only', async () => {
+    const sourceRoot = makeTempDir();
+    const exportDir = makeTempDir();
+    await writeSession(sourceRoot, 'project/subagents/worker.jsonl', '{"type":"user","message":{"role":"user","content":"hidden"}}\n');
+
+    const result = await exportSessions(
+      config(sourceRoot, exportDir, {
+        export: { html: { enabled: true, showRawEvents: false, subagentDirectoryNames: { claude: ['subagents'], pi: [] } } } as PplishConfig['export'],
+        harnesses: { claude: { allowedList: [sourceRoot], patterns: ['**/*.jsonl'] } }
+      }),
+      scanner([{ status: 'clean', scanner: 'test-scanner' }]),
+      { force: false }
+    );
+
+    expect(existsSync(join(exportDir, 'claude', 'project', 'subagents', 'worker.jsonl'))).toBe(true);
+    expect(result.htmlGenerated).toBe(0);
+    expect(result.htmlSkipped).toBe(1);
+    expect(readFileSync(join(exportDir, 'html', 'index.html'), 'utf8')).not.toContain('worker.jsonl');
   });
 
   it('allows partial export progress reporters', async () => {

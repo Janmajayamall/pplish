@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -96,6 +96,72 @@ describe('cli', () => {
     await createCli({ scannerFactory: () => ({ scanFile }) }).parseAsync(['node', 'pplish', 'export', '--config', configPath, '--no-html']);
 
     expect(log).toHaveBeenCalledWith(expect.stringContaining('discovered=1'));
+  });
+
+  it('export --html enables html output for one run', async () => {
+    const sourceRoot = makeTempDir();
+    const exportDir = join(makeTempDir(), 'exports');
+    const configPath = join(makeTempDir(), 'config.json');
+    writeFileSync(join(sourceRoot, 'session.jsonl'), '{"type":"session","id":"s1","timestamp":"2026-05-22T00:00:00.000Z"}\n', 'utf8');
+    writeFileSync(
+      configPath,
+      JSON.stringify({ exportDir, harnesses: { pi: { allowedList: [sourceRoot], patterns: ['**/*.jsonl'] } } }),
+      'utf8'
+    );
+    const scanFile = vi.fn<Scanner['scanFile']>().mockResolvedValue({ status: 'clean', scanner: 'test-scanner' });
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+
+    await createCli({ scannerFactory: () => ({ scanFile }) }).parseAsync(['node', 'pplish', 'export', '--config', configPath, '--html']);
+
+    expect(existsSync(join(exportDir, 'html', 'index.html'))).toBe(true);
+    expect(readFileSync(join(exportDir, 'html', 'index.html'), 'utf8')).toContain('session.jsonl');
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('htmlGenerated=1'));
+  });
+
+  it('export summary includes html warning count without warning details', async () => {
+    const sourceRoot = makeTempDir();
+    const exportDir = join(makeTempDir(), 'exports');
+    const configPath = join(makeTempDir(), 'config.json');
+    writeFileSync(join(sourceRoot, 'session.jsonl'), '{"type":"session","id":"s1"}\n', 'utf8');
+    writeFileSync(
+      configPath,
+      JSON.stringify({ exportDir, harnesses: { pi: { allowedList: [sourceRoot], patterns: ['**/*.jsonl'] } } }),
+      'utf8'
+    );
+    const scanFile = vi.fn<Scanner['scanFile']>().mockResolvedValue({ status: 'clean', scanner: 'test-scanner' });
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+
+    await createCli({ scannerFactory: () => ({ scanFile }) }).parseAsync(['node', 'pplish', 'export', '--config', configPath]);
+    writeFileSync(join(exportDir, 'pi', 'session.jsonl'), '{not json}\n', 'utf8');
+    await createCli({ scannerFactory: () => ({ scanFile }) }).parseAsync(['node', 'pplish', 'export', '--config', configPath, '--html']);
+
+    const summary = log.mock.calls.at(-1)?.[0] as string;
+    expect(summary).toContain('htmlSkipped=1');
+    expect(summary).toContain('htmlWarnings=1');
+    expect(summary).not.toContain('Invalid JSONL');
+  });
+
+  it('export --no-html disables html output even when config enables it', async () => {
+    const sourceRoot = makeTempDir();
+    const exportDir = join(makeTempDir(), 'exports');
+    const configPath = join(makeTempDir(), 'config.json');
+    writeFileSync(join(sourceRoot, 'session.jsonl'), '{"type":"session","id":"s1"}\n', 'utf8');
+    writeFileSync(
+      configPath,
+      JSON.stringify({
+        exportDir,
+        export: { html: { enabled: true } },
+        harnesses: { pi: { allowedList: [sourceRoot], patterns: ['**/*.jsonl'] } }
+      }),
+      'utf8'
+    );
+    const scanFile = vi.fn<Scanner['scanFile']>().mockResolvedValue({ status: 'clean', scanner: 'test-scanner' });
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+
+    await createCli({ scannerFactory: () => ({ scanFile }) }).parseAsync(['node', 'pplish', 'export', '--config', configPath, '--no-html']);
+
+    expect(existsSync(join(exportDir, 'html', 'index.html'))).toBe(false);
+    expect(log).toHaveBeenCalledWith(expect.not.stringContaining('htmlGenerated='));
   });
 
   it('does not render progress when stdout is not a TTY', async () => {
