@@ -111,6 +111,18 @@ export function renderSessionHtml(session: NormalizedSession): string {
 </html>`;
 }
 
+function renderIndexSessionMeta(session: NormalizedSession): string {
+  const parts = [
+    `${session.entries.length} entries`,
+    session.exportedPath ? `Raw JSONL: ${session.exportedPath}` : undefined,
+    session.htmlFileName ? `HTML: ${session.htmlFileName}` : undefined,
+    session.sessionId ? `Session: ${session.sessionId}` : undefined,
+    session.timestamp ? `Timestamp: ${session.timestamp}` : undefined
+  ].filter(Boolean);
+
+  return parts.map(escapeHtml).join(' · ');
+}
+
 export function renderIndexHtml(sessions: NormalizedSession[]): string {
   const sorted = [...sessions].sort((a, b) => a.harness.localeCompare(b.harness) || a.relativePath.localeCompare(b.relativePath));
   const groups = new Map<string, NormalizedSession[]>();
@@ -124,7 +136,7 @@ export function renderIndexHtml(sessions: NormalizedSession[]): string {
   const groupHtml = [...groups.entries()].map(([harness, groupSessions]) => `<section class="harness-group">
         <h2>${escapeHtml(harness)}</h2>
         <ul class="index-list">
-          ${groupSessions.map((session) => `<li><a href="${escapeHtml(session.htmlFileName ?? '#')}">${escapeHtml(session.relativePath)}</a><div class="session-meta">${escapeHtml(session.entries.length)} entries</div></li>`).join('\n          ')}
+          ${groupSessions.map((session) => `<li><a href="${escapeHtml(session.htmlFileName ?? '#')}">${escapeHtml(session.relativePath)}</a><div class="session-meta">${renderIndexSessionMeta(session)}</div></li>`).join('\n          ')}
         </ul>
       </section>`).join('\n');
 

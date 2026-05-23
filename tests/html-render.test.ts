@@ -297,4 +297,23 @@ describe('html rendering', () => {
     expect(claudeB).toBeLessThan(piHeading);
     expect(piHeading).toBeLessThan(piZ);
   });
+
+  it('renders visible index metadata for each session row', () => {
+    const html = renderIndexHtml([
+      session({
+        relativePath: 'project/session.jsonl',
+        exportedPath: 'pi/project/session.jsonl',
+        htmlFileName: 'pi-project-session-abcd1234.html',
+        sessionId: 'session-123',
+        timestamp: '2026-05-22T20:43:39.951Z',
+        entries: []
+      })
+    ]);
+
+    expect(html).toContain('project/session.jsonl');
+    expect(html).toContain('Raw JSONL: pi/project/session.jsonl');
+    expect(html).toContain('HTML: pi-project-session-abcd1234.html');
+    expect(html).toContain('Session: session-123');
+    expect(html).toContain('Timestamp: 2026-05-22T20:43:39.951Z');
+  });
 });

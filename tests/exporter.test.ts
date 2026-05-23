@@ -147,6 +147,21 @@ describe('exportSessions', () => {
     expect(readFileSync(join(exportDir, 'html', 'index.html'), 'utf8')).toContain('session.jsonl');
   });
 
+  it('rejects when html index generation cannot be completed', async () => {
+    const sourceRoot = makeTempDir();
+    const exportDir = makeTempDir();
+    await writeSession(sourceRoot, 'session.jsonl', '{"type":"session","id":"s1"}\n');
+    await mkdir(join(exportDir, 'html', 'index.html'), { recursive: true });
+
+    await expect(exportSessions(
+      config(sourceRoot, exportDir, {
+        export: { html: { enabled: true, showRawEvents: false, subagentDirectoryNames: { claude: ['subagents'], pi: [] } } } as PplishConfig['export']
+      }),
+      scanner([{ status: 'clean', scanner: 'test-scanner' }]),
+      { force: false }
+    )).rejects.toThrow();
+  });
+
   it('generates missing html for unchanged approved files', async () => {
     const sourceRoot = makeTempDir();
     const exportDir = makeTempDir();

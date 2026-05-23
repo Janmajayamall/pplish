@@ -85,6 +85,15 @@ describe('html normalization', () => {
     expect(flatHtmlFileName('pi', 'a/session.jsonl')).not.toBe(flatHtmlFileName('pi', 'b/session.jsonl'));
   });
 
+  it('caps readable html filename slugs while preserving hash suffix', () => {
+    const longRelativePath = `${'very-long-directory/'.repeat(20)}${'session-name-'.repeat(20)}.jsonl`;
+    const fileName = flatHtmlFileName('pi', longRelativePath);
+
+    expect(fileName).toMatch(/^pi-[a-z0-9-]+-[a-f0-9]{8}\.html$/);
+    expect(fileName.length).toBeLessThanOrEqual('pi-'.length + 120 + '-'.length + 8 + '.html'.length);
+    expect(flatHtmlFileName('pi', longRelativePath)).toBe(fileName);
+  });
+
   it('builds html output paths under an html directory', () => {
     expect(htmlOutputPath('/export', 'pi-session-abcd1234.html')).toBe(path.join('/export', 'html', 'pi-session-abcd1234.html'));
   });
