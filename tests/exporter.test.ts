@@ -144,7 +144,7 @@ describe('exportSessions', () => {
     expect(result.htmlGenerated).toBe(1);
     expect(result.htmlSkipped).toBe(0);
     expect(result.htmlIndexPath).toBe(join(exportDir, 'html', 'index.html'));
-    expect(readFileSync(join(exportDir, 'html', 'index.html'), 'utf8')).toContain('session.jsonl');
+    expect(readFileSync(join(exportDir, 'html', 'index.html'), 'utf8')).toContain('session · unknown time');
   });
 
   it('rejects when html index generation cannot be completed', async () => {

@@ -81,6 +81,20 @@ describe('html rendering', () => {
     expect(html).toContain('Read&lt;File&gt;');
     expect(html).toContain('sidebar');
     expect(html).toContain('message-card');
+    expect(html).toContain('--body-bg: #f8f8f8');
+    expect(html).toContain('--container-bg: #ffffff');
+    expect(html).toContain('font-size: 12px');
+    expect(html).not.toContain('color-scheme: dark');
+  });
+
+  it('uses the shared light theme for Claude Code session html', () => {
+    const html = renderSessionHtml(session({ harness: 'claude', relativePath: 'project/claude-session.jsonl' }));
+
+    expect(html).toContain('--body-bg: #f8f8f8');
+    expect(html).toContain('--container-bg: #ffffff');
+    expect(html).toContain('message-card');
+    expect(html).toContain('claude · project/claude-session.jsonl');
+    expect(html).not.toContain('color-scheme: dark');
   });
 
   it('renders approved exports and skips configured subagent paths in the index', async () => {
@@ -129,7 +143,8 @@ describe('html rendering', () => {
     expect(sessionHtml).not.toContain('hello from subagent');
 
     const indexHtml = readFileSync(result.indexPath, 'utf8');
-    expect(indexHtml).toContain('project/session.jsonl');
+    expect(indexHtml).toContain('project · 2026-05-22 20:43');
+    expect(indexHtml).not.toContain('project/session.jsonl');
     expect(indexHtml).not.toContain('project/.agents/worker.jsonl');
   });
 
@@ -181,7 +196,8 @@ describe('html rendering', () => {
     expect(sessionHtml).toContain('valid session');
 
     const indexHtml = readFileSync(result.indexPath, 'utf8');
-    expect(indexHtml).toContain('project/valid.jsonl');
+    expect(indexHtml).toContain('project · 2026-05-22 20:43');
+    expect(indexHtml).not.toContain('project/valid.jsonl');
     expect(indexHtml).not.toContain('project/invalid.jsonl');
     expect(indexHtml).not.toContain('project/missing.jsonl');
   });
@@ -228,7 +244,7 @@ describe('html rendering', () => {
     ]);
     expect(result.generated).toHaveLength(1);
     expect(readFileSync(result.generated[0], 'utf8')).toContain('safe session');
-    expect(readFileSync(result.indexPath, 'utf8')).toContain('project/valid.jsonl');
+    expect(readFileSync(result.indexPath, 'utf8')).toContain('project · 2026-05-22 20:43');
   });
 
   it('prunes stale html files while preserving index and current generated files', async () => {
@@ -264,15 +280,15 @@ describe('html rendering', () => {
     expect(existsSync(result.indexPath)).toBe(true);
     expect(existsSync(result.generated[0])).toBe(true);
     expect(existsSync(join(exportDir, 'html', 'notes.txt'))).toBe(true);
-    expect(readFileSync(result.indexPath, 'utf8')).toContain('project/current.jsonl');
+    expect(readFileSync(result.indexPath, 'utf8')).toContain('project · 2026-05-22 20:43');
     expect(readFileSync(result.generated[0], 'utf8')).toContain('current session');
   });
 
-  it('renders standalone index html grouped and sorted by harness then relative path', () => {
+  it('renders standalone index html grouped and sorted by harness then relative path with friendly names', () => {
     const sessions: NormalizedSession[] = [
-      session({ harness: 'pi', relativePath: 'z/session.jsonl', htmlFileName: 'pi-z.html', entries: [] }),
-      session({ harness: 'claude', relativePath: 'b/session.jsonl', htmlFileName: 'claude-b.html', entries: [] }),
-      session({ harness: 'claude', relativePath: 'a/<unsafe>.jsonl', htmlFileName: 'claude-a.html', entries: [] })
+      session({ harness: 'pi', relativePath: 'z/session.jsonl', htmlFileName: 'pi-z.html', timestamp: '2026-05-22T20:43:39.951Z', entries: [] }),
+      session({ harness: 'claude', relativePath: 'b/session.jsonl', htmlFileName: 'claude-b.html', timestamp: '2026-05-22T20:44:39.951Z', entries: [] }),
+      session({ harness: 'claude', relativePath: 'a/<unsafe>.jsonl', htmlFileName: 'claude-a.html', timestamp: '2026-05-22T20:45:39.951Z', entries: [] })
     ];
 
     const html = renderIndexHtml(sessions);
@@ -283,13 +299,19 @@ describe('html rendering', () => {
     expect(html).toContain('href="claude-a.html"');
     expect(html).toContain('href="claude-b.html"');
     expect(html).toContain('href="pi-z.html"');
-    expect(html).toContain('a/&lt;unsafe&gt;.jsonl');
+    expect(html).toContain('a · 2026-05-22 20:45');
+    expect(html).toContain('b · 2026-05-22 20:44');
+    expect(html).toContain('z · 2026-05-22 20:43');
+    expect(html).not.toContain('a/&lt;unsafe&gt;.jsonl');
+    expect(html).not.toContain('b/session.jsonl');
+    expect(html).not.toContain('z/session.jsonl');
+    expect(html).toContain('--body-bg: #f8f8f8');
 
     const claudeHeading = html.indexOf('>claude<');
-    const claudeA = html.indexOf('a/&lt;unsafe&gt;.jsonl');
-    const claudeB = html.indexOf('b/session.jsonl');
+    const claudeA = html.indexOf('a · 2026-05-22 20:45');
+    const claudeB = html.indexOf('b · 2026-05-22 20:44');
     const piHeading = html.indexOf('>pi<');
-    const piZ = html.indexOf('z/session.jsonl');
+    const piZ = html.indexOf('z · 2026-05-22 20:43');
 
     expect(claudeHeading).toBeGreaterThan(-1);
     expect(claudeHeading).toBeLessThan(claudeA);
@@ -298,7 +320,7 @@ describe('html rendering', () => {
     expect(piHeading).toBeLessThan(piZ);
   });
 
-  it('renders visible index metadata for each session row', () => {
+  it('renders visible index metadata without raw paths and disambiguates duplicate friendly names', () => {
     const html = renderIndexHtml([
       session({
         relativePath: 'project/session.jsonl',
@@ -307,13 +329,38 @@ describe('html rendering', () => {
         sessionId: 'session-123',
         timestamp: '2026-05-22T20:43:39.951Z',
         entries: []
+      }),
+      session({
+        relativePath: 'project/other.jsonl',
+        exportedPath: 'pi/project/other.jsonl',
+        htmlFileName: 'pi-project-other-abcd1234.html',
+        sessionId: 'session-456',
+        timestamp: '2026-05-22T20:43:39.951Z',
+        entries: []
       })
     ]);
 
-    expect(html).toContain('project/session.jsonl');
-    expect(html).toContain('Raw JSONL: pi/project/session.jsonl');
-    expect(html).toContain('HTML: pi-project-session-abcd1234.html');
+    expect(html).toContain('project · 2026-05-22 20:43');
+    expect(html).toContain('project · 2026-05-22 20:43 (2)');
+    expect(html).not.toContain('project/session.jsonl');
+    expect(html).not.toContain('Raw JSONL: pi/project/session.jsonl');
+    expect(html).not.toContain('HTML: pi-project-session-abcd1234.html');
+    expect(html).toContain('2 exported sessions');
     expect(html).toContain('Session: session-123');
     expect(html).toContain('Timestamp: 2026-05-22T20:43:39.951Z');
+  });
+
+  it('uses the decoded project name for Pi encoded session directories in the index', () => {
+    const html = renderIndexHtml([
+      session({
+        relativePath: '--home-janmjaya-Desktop-poulpy--/2026-05-17T20-45-35-572Z_019e37af-e7d4-755c-88e9-b40037a62c4c.jsonl',
+        htmlFileName: 'pi-poulpy.html',
+        timestamp: '2026-05-17T20:45:35.572Z',
+        entries: []
+      })
+    ]);
+
+    expect(html).toContain('poulpy · 2026-05-17 20:45');
+    expect(html).not.toContain('--home-janmjaya-Desktop-poulpy--');
   });
 });

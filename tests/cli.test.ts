@@ -114,7 +114,7 @@ describe('cli', () => {
     await createCli({ scannerFactory: () => ({ scanFile }) }).parseAsync(['node', 'pplish', 'export', '--config', configPath, '--html']);
 
     expect(existsSync(join(exportDir, 'html', 'index.html'))).toBe(true);
-    expect(readFileSync(join(exportDir, 'html', 'index.html'), 'utf8')).toContain('session.jsonl');
+    expect(readFileSync(join(exportDir, 'html', 'index.html'), 'utf8')).toContain('session · 2026-05-22 00:00');
     expect(log).toHaveBeenCalledWith(expect.stringContaining('htmlGenerated=1'));
   });
 

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { flatHtmlFileName, htmlOutputPath, isSubagentRelativePath } from './filename.js';
 import { readJsonlRecords } from './jsonl.js';
 import { normalizeSessionRecords } from './normalize.js';
+import { renderNativePiSessionHtml } from './pi-native.js';
 import { renderIndexHtml, renderSessionHtml } from './render.js';
 import type { NormalizedSession } from './types.js';
 
@@ -90,7 +91,16 @@ export async function renderHtmlExports(input: RenderHtmlExportsInput): Promise<
       });
       const outputPath = htmlOutputPath(input.exportDir, htmlFileName);
 
-      await fs.writeFile(outputPath, renderSessionHtml(session), 'utf8');
+      const isNativePiSession = file.harness === 'pi'
+        && records.some((record) => typeof record === 'object' && record !== null && !Array.isArray(record)
+          && (record as Record<string, unknown>).type === 'session'
+          && (record as Record<string, unknown>).version === 3);
+
+      if (isNativePiSession) {
+        await renderNativePiSessionHtml(resolveExportedPath(input.exportDir, file.exportedPath), outputPath);
+      } else {
+        await fs.writeFile(outputPath, renderSessionHtml(session), 'utf8');
+      }
       generated.push(outputPath);
       renderedSessions.push(session);
     } catch (error) {
