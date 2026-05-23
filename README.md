@@ -1,6 +1,9 @@
 # pplish
 
-`pplish` exports approved agent-harness session files to a local export directory after credential scanning.
+**Warning: a WIP. At the moment, 100% AI generated**
+
+`pplish` exports approved agent-harness session files to a local export directory after credential scanning (supports truffleHog for now). Optionally exports HTML, per approved session file. 
+
 
 ## Commands
 
@@ -9,7 +12,7 @@ pplish init [--config <path>] [--force]
 pplish export [--config <path>] [--force] [--html|--no-html]
 ```
 
-`pplish init` writes `~/.pplish/config.json` by default, or the path provided with `--config`. It refuses to overwrite an existing config unless `--force` is passed.
+`pplish init` writes `~/.pplish/config.json` by default, or the path provided with `--config`.
 
 `pplish export` validates config, discovers configured session files, scans new or changed files for credentials, and copies approved files to `~/.pplish/exports` by default.
 
@@ -17,7 +20,6 @@ pplish export [--config <path>] [--force] [--html|--no-html]
 
 When HTML export is enabled, `pplish export` also writes standalone HTML session viewers under `<exportDir>/html` and an index at `<exportDir>/html/index.html`. HTML is generated only from approved exported session files. Raw JSONL export behavior is unchanged.
 
-When run in an interactive terminal, `pplish export` shows a progress bar while processing discovered files. Non-interactive runs, such as redirected output or CI logs, keep the plain one-line summary.
 
 ## Example config
 
